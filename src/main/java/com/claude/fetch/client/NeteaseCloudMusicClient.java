@@ -52,6 +52,10 @@ public class NeteaseCloudMusicClient {
     private static final String EAPI_BASE = "https://interfacepc.music.163.com";
     /** xeapi（反爬）接口域名。 */
     private static final String XEAPI_BASE = "https://interface3.music.163.com";
+    /** neapi（压缩加密）接口域名。 */
+    private static final String NEAPI_BASE = "https://interface3.music.163.com";
+    private static final String NEAPI_USER_AGENT =
+            "NeteaseMusic/9.5.61.260802021928(9005061);Dalvik/2.1.0 (Linux; U; Android 12; HBN-AL00 Build/cd737a2.0)";
     /**
      * 网易云客户端允许访问的上游域名：music.163.com / interface*.music.163.com 等接口域名，
      * 以及媒体与封面所在的 *.music.126.net 等 CDN 域名。
@@ -107,6 +111,17 @@ public class NeteaseCloudMusicClient {
     /** xeapi 公钥与会话（游客注册用）。 */
     private volatile NeteaseXeapi.Key xeapiKey;
     private volatile NeteaseXeapi.Session xeapiSession = new NeteaseXeapi.Session("", "");
+    private volatile NeteaseNeapiConfig neapiConfig;
+    private volatile String neapiUserStatus = "";
+
+    /** 网易云请求加密通道。 */
+    public enum Crypto {
+        API,
+        WEAPI,
+        EAPI,
+        XEAPI,
+        NEAPI
+    }
 
     public NeteaseCloudMusicClient(FetchConfig config, ObjectMapper objectMapper) {
         this.config = config;
@@ -415,6 +430,28 @@ public class NeteaseCloudMusicClient {
         return postWeapi("/weapi/search/get", data);
     }
 
+    /**
+     * 通用网易云接口调用入口，为后续扩展账号、专辑、歌手、评论、推荐等能力提供统一通道。
+     *
+     * @param path 网易云 API 路径，例如 {@code /api/v3/song/detail}
+     */
+    public JsonNode request(String path, Map<String, Object> data, Crypto crypto) throws IOException {
+        if (path == null || !path.startsWith("/api/")) {
+            throw new IllegalArgumentException("网易云 API 路径必须以 /api/ 开头");
+        }
+        if (crypto == null) {
+            throw new IllegalArgumentException("网易云请求通道不能为空");
+        }
+        Map<String, Object> safeData = data == null ? Map.of() : data;
+        return switch (crypto) {
+            case API -> postApi(path, safeData);
+            case WEAPI -> postWeapi("/weapi/" + path.substring("/api/".length()), safeData);
+            case EAPI -> postEapi(path, safeData);
+            case XEAPI -> postXeapi(path, safeData);
+            case NEAPI -> postNeapi(path, safeData, false);
+        };
+    }
+
     public Optional<SongDetail> fetchSongDetail(long songId) throws IOException {
         JsonNode songs = fetchSongDetailRaw(List.of(songId)).path("songs");
         if (!songs.isArray() || songs.isEmpty()) return Optional.empty();
@@ -599,6 +636,157 @@ public class NeteaseCloudMusicClient {
         String digest = md5Hex("nobody" + path + "use" + text + "md5forencrypt");
         String encrypted = aesEcbHex(path + "-36cd479b6b5-" + text + "-36cd479b6b5-" + digest, EAPI_KEY);
         return postForm(INTERFACE_BASE + path.replace("/api/", "/eapi/"), encodeForm(Map.of("params", encrypted)), false, true);
+    }
+
+    /** 通用 xeapi 请求。 */
+    private JsonNode postXeapi(String path, Map<String, Object> data) throws IOException {
+        ensureAnonymousSession();
+        NeteaseXeapi.Key key = ensureXeapiKey();
+        if (key == null) {
+            throw new IOException("xeapi 公钥不可用");
+        }
+        String buildver = String.valueOf(System.currentTimeMillis() / 1000);
+        NeteaseXeapi.Encrypted encrypted =
+                NeteaseXeapi.encrypt(path, data, key, xeapiSession, "android");
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", ANDROID_API_UA);
+        headers.put("X-Client-Enc-State", "ENCRYPTED");
+        headers.put("x-aeapi", "true");
+        headers.put("x-deviceid", DEVICE_ID);
+        headers.put("x-os", "android");
+        headers.put("x-osver", "16");
+        headers.put("x-appver", "9.5.61");
+        headers.put("x-sdeviceid", DEVICE_ID);
+        headers.put("x-buildver", buildver);
+        headers.put("Cookie", xeapiDeviceCookie(buildver));
+        String body = encodeForm(Map.of("C", encrypted.b(), "S", encrypted.s(), "R", encrypted.r()));
+        HttpResponse<byte[]> response =
+                postBytes(XEAPI_BASE + "/xeapi/" + path.substring("/api/".length()), body, headers);
+        if (!HttpTransport.isSuccess(response.statusCode())) {
+            throw new IOException("xeapi HTTP " + response.statusCode());
+        }
+        String sessionId = response.headers().firstValue("x-encr-ssid").orElse("");
+        String sessionKey = response.headers().firstValue("x-encr-sskey").orElse("");
+        if (!sessionId.isEmpty() && !sessionKey.isEmpty()) {
+            xeapiSession = new NeteaseXeapi.Session(sessionId, sessionKey);
+        }
+        return NeteaseXeapi.decryptResponse(response.body(), objectMapper);
+    }
+
+    /** 通用 neapi 压缩加密请求；配置轮换时自动刷新并重试一次。 */
+    private JsonNode postNeapi(String path, Map<String, Object> data, boolean retried) throws IOException {
+        NeteaseNeapiConfig key = ensureNeapiConfig();
+        if (key == null) {
+            throw new IOException("neapi 配置不可用");
+        }
+        Map<String, Object> bodyData = new LinkedHashMap<>(data);
+        bodyData.remove("e_r");
+        String encrypted = NeteaseNeapiCodec.encryptRequest(encodeForm(bodyData), key);
+
+        Map<String, String> cookies = parseCookie();
+        long now = System.currentTimeMillis();
+        Map<String, String> neapiCookie = new LinkedHashMap<>();
+        neapiCookie.put("osver", "16");
+        neapiCookie.put("deviceId", DEVICE_ID);
+        neapiCookie.put("os", "android");
+        neapiCookie.put("appver", "9.5.61");
+        neapiCookie.put("versioncode", "140");
+        neapiCookie.put("buildver", String.valueOf(now / 1000));
+        neapiCookie.put("resolution", "1920x1080");
+        neapiCookie.put("__csrf", cookies.getOrDefault("__csrf", ""));
+        neapiCookie.put("channel", "netease");
+        neapiCookie.put("requestId", requestId(now));
+        putIfPresent(neapiCookie, cookies, "MUSIC_U");
+        putIfPresent(neapiCookie, cookies, "MUSIC_A");
+
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", NEAPI_USER_AGENT);
+        headers.put("Cookie", stringifyCookie(neapiCookie));
+        headers.put("X-ER", Integer.toString(key.version()));
+        if (!neapiUserStatus.isBlank()) {
+            headers.put("X-USER-STATUS", neapiUserStatus);
+        }
+
+        HttpResponse<byte[]> response = postBytes(
+                NEAPI_BASE + "/neapi/" + path.substring("/api/".length()), encrypted, headers);
+        neapiUserStatus = response.headers().firstValue("x-user-status").orElse("");
+        if (("777".equals(neapiUserStatus) || "999".equals(neapiUserStatus)) && !retried) {
+            refreshNeapiConfig(key.version());
+            return postNeapi(path, data, true);
+        }
+        if (!HttpTransport.isSuccess(response.statusCode())) {
+            throw new IOException("neapi HTTP " + response.statusCode());
+        }
+        String plain = NeteaseNeapiCodec.decryptResponse(
+                new String(response.body(), StandardCharsets.UTF_8), key);
+        return readFirstJson(plain);
+    }
+
+    private synchronized NeteaseNeapiConfig ensureNeapiConfig() throws IOException {
+        long now = System.currentTimeMillis();
+        if (neapiConfig == null || neapiConfig.expired(now)) {
+            fetchNeapiConfig(neapiConfig == null ? 0 : neapiConfig.version());
+        }
+        return neapiConfig;
+    }
+
+    private synchronized void refreshNeapiConfig(int currentVersion) throws IOException {
+        fetchNeapiConfig(currentVersion);
+    }
+
+    private void fetchNeapiConfig(int version) throws IOException {
+        String behavior = neapiConfig == null ? "open" : "update";
+        String query = "version=" + Math.max(0, version) + "&behavior=" + behavior;
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(MUSIC_BASE + "/api/gorilla/algorithm/record?" + query))
+                .timeout(Duration.ofSeconds(config.getNeteaseHttpTimeoutSeconds()))
+                .header("User-Agent", NEAPI_USER_AGENT)
+                .GET()
+                .build();
+        HttpTransport.requireAllowedTarget(request, ALLOWED_HOSTS);
+        HttpResponse<String> response = HttpTransport.sendString(httpClient, request, "请求 neapi 配置被中断");
+        if (!HttpTransport.isSuccess(response.statusCode())) {
+            throw new IOException("neapi 配置 HTTP " + response.statusCode());
+        }
+        JsonNode root = objectMapper.readTree(response.body());
+        JsonNode data = root.path("data");
+        if (root.path("code").asInt(0) != 200 || !data.isObject()) {
+            throw new IOException("neapi 配置请求失败");
+        }
+        String file = textOrEmpty(data.path("file"));
+        if (file.isEmpty()) {
+            if (neapiConfig == null) {
+                throw new IOException("neapi 配置为空");
+            }
+            return;
+        }
+        long circleTime = data.path("circleTime").asLong(0);
+        long now = System.currentTimeMillis();
+        neapiConfig = NeteaseNeapiCodec.decodeConfig(
+                Base64.getDecoder().decode(file), circleTime, now);
+    }
+
+    private static void putIfPresent(Map<String, String> target, Map<String, String> source, String key) {
+        String value = source.get(key);
+        if (value != null && !value.isBlank()) {
+            target.put(key, value);
+        }
+    }
+
+    private static String requestId(long now) {
+        return now + "_" + String.format(Locale.ROOT, "%04d", RANDOM.nextInt(1000));
+    }
+
+    private JsonNode readFirstJson(String text) throws IOException {
+        try {
+            return objectMapper.readTree(text);
+        } catch (IOException first) {
+            int boundary = text.indexOf("}{");
+            if (boundary < 0) {
+                throw first;
+            }
+            return objectMapper.readTree(text.substring(0, boundary + 1));
+        }
     }
 
     /**
