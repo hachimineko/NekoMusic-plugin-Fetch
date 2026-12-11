@@ -33,6 +33,7 @@ public final class FetchPlugin implements NekoPlugin {
         QQMusicLoginService qqLogin = new QQMusicLoginService(mapper);
         FetchHandler fetchHandler = new FetchHandler(context, config, netease, qq);
         FetchAdminApi api = new FetchAdminApi(context, config, repository, netease, qq, qqLogin);
+        NeteaseAdminApi neteaseApi = new NeteaseAdminApi(context, netease);
 
         context.routes().get("/settings", (request, response) -> api.settings(request, response, false));
         context.routes().put("/settings", (request, response) -> api.settings(request, response, true));
@@ -40,6 +41,15 @@ public final class FetchPlugin implements NekoPlugin {
         context.routes().post("/netease/qr/key", api::neteaseQrKey);
         context.routes().get("/netease/qr/check", api::neteaseQrCheck);
         context.routes().post("/netease/logout", api::neteaseLogout);
+        context.routes().get("/netease/search", neteaseApi::search);
+        context.routes().get("/netease/song", neteaseApi::song);
+        context.routes().get("/netease/lyric", neteaseApi::lyric);
+        context.routes().get("/netease/playlist", neteaseApi::playlist);
+        context.routes().get("/netease/album", neteaseApi::album);
+        context.routes().get("/netease/artist", neteaseApi::artist);
+        context.routes().get("/netease/comments", neteaseApi::comments);
+        context.routes().get("/netease/discover", neteaseApi::discover);
+        context.routes().get("/netease/url", neteaseApi::url);
         context.routes().get("/qq/status", api::qqStatus);
         context.routes().post("/qq/qr/key", api::qqQrKey);
         context.routes().get("/qq/qr/check", api::qqQrCheck);
