@@ -1,8 +1,8 @@
 {
   "apiVersion": 1,
   "id": "fetch",
-  "name": "Fetch",
-  "version": "1.0.0",
+  "name": "第三方下载",
+  "version": "1.1.0",
   "mainClass": "com.claude.fetch.FetchPlugin",
   "description": "NekoMusic 第三方下载插件：网易云音乐 / QQ 音乐取链下载、歌单补全、扫码登录、歌词水印清理与内容过滤",
   "author": "claude",
