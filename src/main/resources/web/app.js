@@ -1,5 +1,6 @@
 const API_BASE = '/api/plugin/fetch'
 const token = localStorage.getItem('userToken') || ''
+let neteaseAccount = null
 
 const $ = (id) => document.getElementById(id)
 const message = $('message')
@@ -87,6 +88,9 @@ function updateFilterCount() {
 }
 
 function applyAccount(prefix, data) {
+  if (prefix === 'netease') {
+    neteaseAccount = data || null
+  }
   const configured = !!data?.configured
   const loggedIn = !!data?.loggedIn
   const name = data?.nickname || (loggedIn ? '已登录' : '未登录')
@@ -391,6 +395,7 @@ function extractNeteaseItems(payload, fallbackKind) {
     'songs',
     'albums',
     'playlists',
+    'playlist',
     'artists',
     'recommend',
     'data',
@@ -458,6 +463,38 @@ async function runNeteaseDiscover(kind) {
     const data = requireNeteaseSuccess(
       await apiGet('/netease/discover', { kind, limit: 30, offset: 0 }),
       '网易云推荐内容需要登录后访问'
+    )
+    renderNeteaseItems(extractNeteaseItems(data, currentNeteaseKind), currentNeteaseKind, currentNeteaseTitle)
+  } catch (error) {
+    setNeteaseEmpty('加载失败', error.message)
+  }
+}
+
+async function runNeteaseLibrary(kind) {
+  const labels = {
+    playlists: '我的歌单',
+    'collected-playlists': '收藏歌单',
+    liked: '我喜欢的音乐',
+    records: '听歌排行',
+    cloud: '音乐云盘'
+  }
+  if (!neteaseAccount?.userId) {
+    setMessage('请先在「账号登录」中登录网易云账号', true)
+    setNeteaseEmpty('需要网易云账号', '登录后即可查看个人歌单、喜欢的音乐、听歌排行和云盘。')
+    return
+  }
+  currentNeteaseKind = kind === 'playlists' || kind === 'collected-playlists' ? 'playlist' : 'song'
+  currentNeteaseTitle = labels[kind] || '我的网易云'
+  setNeteaseLoading()
+  try {
+    const data = requireNeteaseSuccess(
+      await apiGet('/netease/library', {
+        uid: neteaseAccount.userId,
+        kind,
+        limit: 50,
+        offset: 0
+      }),
+      '账号内容加载失败'
     )
     renderNeteaseItems(extractNeteaseItems(data, currentNeteaseKind), currentNeteaseKind, currentNeteaseTitle)
   } catch (error) {
@@ -667,6 +704,9 @@ $('netease-query').addEventListener('keydown', (event) => {
 })
 document.querySelectorAll('[data-netease-discover]').forEach((button) => {
   button.addEventListener('click', () => runNeteaseDiscover(button.dataset.neteaseDiscover))
+})
+document.querySelectorAll('[data-netease-library]').forEach((button) => {
+  button.addEventListener('click', () => runNeteaseLibrary(button.dataset.neteaseLibrary))
 })
 $('netease-detail-close').addEventListener('click', closeNeteaseDetail)
 
