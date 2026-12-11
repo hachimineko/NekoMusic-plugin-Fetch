@@ -8,8 +8,7 @@ const message = $('message')
 const PAGE_META = {
   overview: ['概览', '查看下载服务和账号状态。'],
   netease: ['网易云', '搜索、浏览网易云音乐内容，并查看歌曲详情。'],
-  download: ['下载设置', '控制第三方来源的启用状态、音质和请求参数。'],
-  accounts: ['账号登录', '登录凭据仅保存在插件自己的数据表中。'],
+  accounts: ['账号与下载', '集中管理账号权益、音质、超时和并发参数。'],
   filter: ['内容过滤', '只作用于第三方来源，在下载前拦截命中词条。'],
   about: ['运行说明', '插件只接管第三方来源下载，不保存站内曲库副本。']
 }
@@ -87,9 +86,54 @@ function updateFilterCount() {
   $('filter-count').textContent = String(count)
 }
 
+function formatCount(value) {
+  const number = Number(value || 0)
+  return number.toLocaleString('zh-CN')
+}
+
+function formatAccountDate(value) {
+  const timestamp = Number(value || 0)
+  if (!timestamp) return ''
+  return new Date(timestamp).toLocaleDateString('zh-CN')
+}
+
+function applyNeteaseAccountDetails(data) {
+  const loggedIn = !!data?.loggedIn
+  const dataBox = $('netease-account-data')
+  const vip = $('netease-vip')
+  const level = $('netease-level')
+  const stats = $('netease-stats')
+  const signature = $('netease-signature')
+  const hasVip = loggedIn && !!data?.vip
+  vip.hidden = !hasVip
+  if (hasVip) {
+    vip.textContent = data.svip ? 'SVIP' : 'VIP'
+  }
+  const accountLevel = Number(data?.level || 0)
+  level.hidden = !loggedIn || accountLevel <= 0
+  level.textContent = `Lv.${accountLevel}`
+
+  const summary = []
+  if (loggedIn && data?.listenSongs !== undefined) summary.push(`听歌 ${formatCount(data.listenSongs)}`)
+  if (loggedIn && data?.follows !== undefined) summary.push(`关注 ${formatCount(data.follows)}`)
+  if (loggedIn && data?.followeds !== undefined) summary.push(`粉丝 ${formatCount(data.followeds)}`)
+  if (loggedIn && data?.playlistCount !== undefined) summary.push(`歌单 ${formatCount(data.playlistCount)}`)
+  const vipExpiry = formatAccountDate(data?.vipExpireTime)
+  if (hasVip && vipExpiry) summary.push(`权益到期 ${vipExpiry}`)
+  stats.textContent = summary.join(' · ')
+  stats.hidden = summary.length === 0
+
+  const profileSignature = loggedIn ? String(data?.signature || '').trim() : ''
+  signature.textContent = profileSignature
+  signature.hidden = !profileSignature
+  dataBox.hidden = !loggedIn
+      || (!hasVip && accountLevel <= 0 && summary.length === 0 && !profileSignature)
+}
+
 function applyAccount(prefix, data) {
   if (prefix === 'netease') {
     neteaseAccount = data || null
+    applyNeteaseAccountDetails(neteaseAccount)
   }
   const configured = !!data?.configured
   const loggedIn = !!data?.loggedIn
@@ -479,7 +523,7 @@ async function runNeteaseLibrary(kind) {
     cloud: '音乐云盘'
   }
   if (!neteaseAccount?.userId) {
-    setMessage('请先在「账号登录」中登录网易云账号', true)
+    setMessage('请先在「账号与下载」中登录网易云账号', true)
     setNeteaseEmpty('需要网易云账号', '登录后即可查看个人歌单、喜欢的音乐、听歌排行和云盘。')
     return
   }
