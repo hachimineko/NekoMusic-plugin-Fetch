@@ -280,6 +280,19 @@ public final class FetchAdminApi {
             data.put("nickname", item.nickname());
             data.put("avatarUrl", item.avatarUrl());
             data.put("userId", item.userId());
+            data.put("vipType", item.vipType());
+            data.put("vipLevel", item.vipLevel());
+            data.put("vip", item.vip());
+            data.put("svip", item.svip());
+            data.put("vipExpireTime", item.vipExpireTime());
+            data.put("createTime", item.createTime());
+            data.put("level", item.level());
+            data.put("listenSongs", item.listenSongs());
+            data.put("follows", item.follows());
+            data.put("followeds", item.followeds());
+            data.put("playlistCount", item.playlistCount());
+            data.put("signature", item.signature());
+            data.put("backgroundUrl", item.backgroundUrl());
         } else if (profile instanceof QQMusicClient.AccountProfile item) {
             data.put("nickname", item.nickname());
             data.put("avatarUrl", item.avatarUrl());

@@ -140,8 +140,24 @@ public class NeteaseCloudMusicClient {
     public record LyricApiPayload(String primaryLrc, String rawMain, RichLyrics.Document rich) {}
     /** 扫码轮询结果：code 800 过期 / 801 待扫码 / 802 待确认 / 803 已确认（cookie 已下发）。 */
     public record QrLoginCheck(int code, String cookie, String nickname, String avatarUrl) {}
-    /** 当前登录账号资料。 */
-    public record AccountProfile(long userId, String nickname, String avatarUrl) {}
+    /** 当前登录账号资料与可见的网易云权益摘要。 */
+    public record AccountProfile(
+            long userId,
+            String nickname,
+            String avatarUrl,
+            int vipType,
+            int vipLevel,
+            boolean vip,
+            boolean svip,
+            long vipExpireTime,
+            long createTime,
+            long level,
+            long listenSongs,
+            long follows,
+            long followeds,
+            long playlistCount,
+            String signature,
+            String backgroundUrl) {}
 
     public boolean isLoggedIn() {
         return probeLoginState().orElse(false);
@@ -199,12 +215,41 @@ public class NeteaseCloudMusicClient {
     /** 按当前 Cookie 拉取登录账号资料；未登录或游客态返回 null。 */
     public AccountProfile fetchAccountProfile() throws IOException {
         JsonNode root = postWeapi("/weapi/w/nuser/account/get", Map.of());
+        return parseAccountProfile(root);
+    }
+
+    static AccountProfile parseAccountProfile(JsonNode root) {
         if (root.path("code").asInt(0) != 200) return null;
+        JsonNode account = root.path("account");
         JsonNode profile = root.path("profile");
         long userId = profile.path("userId").asLong(0);
         String nickname = textOrEmpty(profile.path("nickname"));
         if (userId <= 0 || nickname.isEmpty()) return null;
-        return new AccountProfile(userId, nickname, textOrEmpty(profile.path("avatarUrl")));
+        int vipType = Math.max(profile.path("vipType").asInt(0), account.path("vipType").asInt(0));
+        JsonNode vipRights = profile.path("vipRights").isObject()
+                ? profile.path("vipRights") : account.path("vipRights");
+        int vipLevel = Math.max(profile.path("vipLevel").asInt(0), vipRights.path("redVipLevel").asInt(0));
+        long vipExpireTime = maxVipExpireTime(vipRights);
+        boolean vip = vipType > 0 || vipExpireTime > System.currentTimeMillis()
+                || hasVipRights(vipRights);
+        boolean svip = vipLevel > 0 || vipRights.path("redVipAnnualCount").asInt(0) > 0;
+        return new AccountProfile(
+                userId,
+                nickname,
+                textOrEmpty(profile.path("avatarUrl")),
+                vipType,
+                vipLevel,
+                vip,
+                svip,
+                vipExpireTime,
+                profile.path("createTime").asLong(0),
+                profile.path("level").asLong(0),
+                profile.path("listenSongs").asLong(0),
+                profile.path("follows").asLong(0),
+                profile.path("followeds").asLong(0),
+                profile.path("playlistCount").asLong(0),
+                textOrEmpty(profile.path("signature")),
+                textOrEmpty(profile.path("backgroundUrl")));
     }
 
     /**
@@ -1149,6 +1194,31 @@ public class NeteaseCloudMusicClient {
         if (!artists.isArray()) return ""; StringBuilder result = new StringBuilder();
         for (JsonNode artist : artists) { String name = textOrEmpty(artist.path("name")); if (name.isEmpty()) continue; if (!result.isEmpty()) result.append(" / "); result.append(name); }
         return result.toString();
+    }
+
+    private static long maxVipExpireTime(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return 0;
+        long maximum = Math.max(0, node.path("expireTime").asLong(0));
+        if (node.isArray()) {
+            for (JsonNode child : node) maximum = Math.max(maximum, maxVipExpireTime(child));
+        } else if (node.isObject()) {
+            var fields = node.fields();
+            while (fields.hasNext()) maximum = Math.max(maximum, maxVipExpireTime(fields.next().getValue()));
+        }
+        return maximum;
+    }
+
+    private static boolean hasVipRights(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return false;
+        if (node.isArray()) {
+            for (JsonNode child : node) if (hasVipRights(child)) return true;
+            return false;
+        }
+        if (!node.isObject()) return false;
+        if (node.path("rights").asBoolean(false) || node.path("vipCode").asInt(0) > 0) return true;
+        var fields = node.fields();
+        while (fields.hasNext()) if (hasVipRights(fields.next().getValue())) return true;
+        return false;
     }
 
     private static String textOrEmpty(JsonNode node) { return node == null || node.isNull() || node.isMissingNode() ? "" : node.asText("").trim(); }
