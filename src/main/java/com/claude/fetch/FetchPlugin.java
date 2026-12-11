@@ -49,6 +49,7 @@ public final class FetchPlugin implements NekoPlugin {
         context.routes().get("/netease/artist", neteaseApi::artist);
         context.routes().get("/netease/comments", neteaseApi::comments);
         context.routes().get("/netease/discover", neteaseApi::discover);
+        context.routes().get("/netease/library", neteaseApi::library);
         context.routes().get("/netease/url", neteaseApi::url);
         context.routes().get("/qq/status", api::qqStatus);
         context.routes().post("/qq/qr/key", api::qqQrKey);

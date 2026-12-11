@@ -2,8 +2,10 @@ package com.claude.fetch;
 
 import com.claude.fetch.client.NeteaseApiFacade;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
+import com.claude.fetch.util.LyricsSanitizer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.neko.music.plugin.api.PluginAdmin;
 import com.neko.music.plugin.api.PluginContext;
@@ -11,19 +13,23 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** 插件后台的网易云浏览接口，只对管理员开放。 */
 public final class NeteaseAdminApi {
 
     private final PluginContext context;
+    private final NeteaseCloudMusicClient client;
     private final NeteaseApiFacade api;
     private final ObjectMapper mapper;
     private final PluginAdmin admin;
 
     public NeteaseAdminApi(PluginContext context, NeteaseCloudMusicClient client) {
         this.context = context;
+        this.client = client;
         this.api = new NeteaseApiFacade(client);
         this.mapper = context.objectMapper();
         this.admin = context.admin();
@@ -55,7 +61,7 @@ public final class NeteaseAdminApi {
                 result.set("url", api.songUrl(id, text(request, "level")));
             }
             if (flag(request, "withLyric")) {
-                result.set("lyric", api.songLyricNew(id));
+                result.set("lyric", sanitizeLyric(api.songLyricNew(id)));
             }
             success(response, result);
         } catch (Exception e) {
@@ -66,7 +72,37 @@ public final class NeteaseAdminApi {
     public void lyric(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if (!authorized(request, response)) return;
         try {
-            success(response, api.songLyricNew(id(request)));
+            success(response, sanitizeLyric(api.songLyricNew(id(request))));
+        } catch (Exception e) {
+            failure(response, e);
+        }
+    }
+
+    public void library(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (!authorized(request, response)) return;
+        try {
+            long userId = longValue(request, "uid", 0);
+            if (userId <= 0) {
+                NeteaseCloudMusicClient.AccountProfile profile = client.fetchAccountProfile();
+                if (profile == null) {
+                    throw new IllegalArgumentException("当前网易云账号未登录");
+                }
+                userId = profile.userId();
+            }
+            String kind = text(request, "kind");
+            int limit = integer(request, "limit", 50);
+            int offset = integer(request, "offset", 0);
+            JsonNode result = switch (kind) {
+                case "playlists" -> api.userPlaylist(userId, limit, offset);
+                case "collected-playlists" -> api.userPlaylistCollect(userId, limit, offset);
+                case "liked" -> likedSongs(userId, limit, offset);
+                case "records" -> normalizeRecords(api.userRecord(userId,
+                        integer(request, "type", 0)));
+                case "cloud" -> normalizeCloud(api.userCloud(limit, offset));
+                case "recent" -> normalizeRecent(api.recentSongs(limit));
+                default -> throw new IllegalArgumentException("未知账号内容类型");
+            };
+            success(response, result);
         } catch (Exception e) {
             failure(response, e);
         }
@@ -190,6 +226,96 @@ public final class NeteaseAdminApi {
         }
         context.logger().warn("网易云后台接口失败: {}", error.getMessage());
         error(response, 502, "网易云接口暂时不可用");
+    }
+
+    private JsonNode likedSongs(long userId, int limit, int offset) throws IOException {
+        JsonNode likes = api.likelist(userId);
+        JsonNode idsNode = likes.path("ids");
+        if (!idsNode.isArray()) return likes;
+        int start = Math.max(0, offset);
+        int end = Math.min(idsNode.size(), start + Math.max(1, Math.min(limit, 1000)));
+        List<Long> ids = new ArrayList<>();
+        for (int i = start; i < end; i++) {
+            long id = idsNode.get(i).asLong(0);
+            if (id > 0) ids.add(id);
+        }
+        if (ids.isEmpty()) {
+            ObjectNode empty = mapper.createObjectNode().put("code", 200);
+            empty.set("songs", mapper.createArrayNode());
+            return empty;
+        }
+        return api.songDetail(ids);
+    }
+
+    private JsonNode normalizeRecords(JsonNode root) {
+        ArrayNode songs = mapper.createArrayNode();
+        for (String field : List.of("allData", "weekData")) {
+            JsonNode items = root.path(field);
+            if (!items.isArray()) continue;
+            for (JsonNode item : items) {
+                JsonNode song = item.path("song");
+                if (song.isObject()) songs.add(song);
+            }
+        }
+        ObjectNode result = mapper.createObjectNode().put("code", 200);
+        result.set("songs", songs);
+        return result;
+    }
+
+    private JsonNode normalizeRecent(JsonNode root) {
+        JsonNode items = root.path("data");
+        if (!items.isArray()) items = root.path("list");
+        if (!items.isArray()) return root;
+        ArrayNode songs = mapper.createArrayNode();
+        for (JsonNode item : items) {
+            JsonNode song = item.has("song") ? item.path("song") : item;
+            if (song.isObject()) songs.add(song);
+        }
+        ObjectNode result = mapper.createObjectNode().put("code", 200);
+        result.set("songs", songs);
+        return result;
+    }
+
+    private JsonNode normalizeCloud(JsonNode root) {
+        JsonNode items = root.path("data");
+        if (!items.isArray()) return root;
+        ArrayNode songs = mapper.createArrayNode();
+        for (JsonNode item : items) {
+            JsonNode simple = item.path("simpleSong");
+            if (simple.isObject() && simple.path("id").asLong(0) > 0) {
+                songs.add(simple);
+                continue;
+            }
+            long id = item.path("songId").asLong(item.path("id").asLong(0));
+            if (id <= 0) continue;
+            ObjectNode song = mapper.createObjectNode();
+            song.put("id", id);
+            song.put("name", item.path("songName").asText(item.path("name").asText("云盘歌曲")));
+            song.put("dt", item.path("duration").asLong(0));
+            song.set("ar", mapper.createArrayNode()
+                    .add(mapper.createObjectNode().put("name",
+                            item.path("artistName").asText(item.path("artist").asText("未知")))));
+            song.set("al", mapper.createObjectNode()
+                    .put("name", item.path("albumName").asText(item.path("album").asText("云盘"))));
+            songs.add(song);
+        }
+        ObjectNode result = mapper.createObjectNode().put("code", 200);
+        result.set("songs", songs);
+        return result;
+    }
+
+    private JsonNode sanitizeLyric(JsonNode root) {
+        if (root == null || !root.isObject()) return root;
+        ObjectNode copy = root.deepCopy();
+        for (String key : List.of("lrc", "tlyric", "romalrc", "yrc", "klyric")) {
+            JsonNode block = copy.path(key);
+            if (!block.isObject()) continue;
+            JsonNode lyric = block.path("lyric");
+            if (lyric.isTextual()) {
+                ((ObjectNode) block).put("lyric", LyricsSanitizer.sanitizeLrc(lyric.asText()));
+            }
+        }
+        return copy;
     }
 
     private void error(HttpServletResponse response, int status, String message) throws IOException {

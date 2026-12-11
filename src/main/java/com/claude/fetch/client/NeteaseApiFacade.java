@@ -86,14 +86,15 @@ public final class NeteaseApiFacade {
 
     public JsonNode userFollows(long userId, int limit, int offset) throws IOException {
         requireId(userId, "用户 ID");
-        return api("/api/user/follows", params(
-                "uid", userId, "limit", positiveLimit(limit, 30), "offset", nonNegative(offset)));
+        return weapi("/api/user/getfollows/" + userId, params(
+                "limit", positiveLimit(limit, 30), "offset", nonNegative(offset), "order", true));
     }
 
     public JsonNode userFolloweds(long userId, int limit, int offset) throws IOException {
         requireId(userId, "用户 ID");
-        return api("/api/user/followeds", params(
-                "uid", userId, "limit", positiveLimit(limit, 30), "offset", nonNegative(offset)));
+        return api("/api/user/getfolloweds/" + userId, params(
+                "userId", userId, "time", "0", "limit", positiveLimit(limit, 20),
+                "offset", nonNegative(offset), "getcounts", "true"));
     }
 
     public JsonNode userSubcount() throws IOException {
@@ -334,6 +335,11 @@ public final class NeteaseApiFacade {
         return api("/api/song/like/check", params("trackIds", joinedIds(songIds)));
     }
 
+    public JsonNode likelist(long userId) throws IOException {
+        requireId(userId, "用户 ID");
+        return api("/api/song/like/get", params("uid", userId));
+    }
+
     public JsonNode songSimi(long songId, int limit, int offset) throws IOException {
         requireId(songId, "歌曲 ID");
         return weapi("/api/v1/discovery/simiSong", params(
@@ -381,6 +387,10 @@ public final class NeteaseApiFacade {
     public JsonNode songDownloadList(int limit, int offset) throws IOException {
         return api("/api/member/song/downlist", params(
                 "limit", positiveLimit(limit, 20), "offset", nonNegative(offset), "total", true));
+    }
+
+    public JsonNode recentSongs(int limit) throws IOException {
+        return weapi("/api/play-record/song/list", params("limit", positiveLimit(limit, 100)));
     }
 
     // ---------------------------------------------------------------------

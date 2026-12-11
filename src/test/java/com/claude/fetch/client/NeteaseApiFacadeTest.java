@@ -28,6 +28,8 @@ class NeteaseApiFacadeTest {
         assertThrows(IllegalArgumentException.class, () -> facade.songDetail(List.of()));
         assertThrows(IllegalArgumentException.class, () -> facade.album(0));
         assertThrows(IllegalArgumentException.class, () -> facade.playlistCreate(" ", 0, "NORMAL"));
+        assertThrows(IllegalArgumentException.class, () -> facade.likelist(0));
+        assertThrows(IllegalArgumentException.class, () -> facade.userFollows(0, 20, 0));
         assertThrows(IllegalArgumentException.class,
                 () -> facade.comments("BAD_RESOURCE", 1, 20, 0, 0));
     }
