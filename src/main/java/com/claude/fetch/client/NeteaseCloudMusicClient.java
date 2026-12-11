@@ -40,6 +40,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -113,6 +115,8 @@ public class NeteaseCloudMusicClient {
     private volatile NeteaseXeapi.Session xeapiSession = new NeteaseXeapi.Session("", "");
     private volatile NeteaseNeapiConfig neapiConfig;
     private volatile String neapiUserStatus = "";
+    private final Object neapiRefreshLock = new Object();
+    private CompletableFuture<Void> neapiRefreshFuture;
 
     /** 网易云请求加密通道。 */
     public enum Crypto {
@@ -301,7 +305,7 @@ public class NeteaseCloudMusicClient {
     }
 
     /** 拉取并缓存 xeapi 公钥（POST /api/gorilla/anti/crawler/security/key/get）。 */
-    private NeteaseXeapi.Key ensureXeapiKey() {
+    private synchronized NeteaseXeapi.Key ensureXeapiKey() {
         if (xeapiKey != null && xeapiKey.sk() != null && !xeapiKey.sk().isEmpty()) {
             return xeapiKey;
         }
@@ -722,16 +726,71 @@ public class NeteaseCloudMusicClient {
         return readFirstJson(plain);
     }
 
-    private synchronized NeteaseNeapiConfig ensureNeapiConfig() throws IOException {
+    private NeteaseNeapiConfig ensureNeapiConfig() throws IOException {
         long now = System.currentTimeMillis();
-        if (neapiConfig == null || neapiConfig.expired(now)) {
-            fetchNeapiConfig(neapiConfig == null ? 0 : neapiConfig.version());
+        NeteaseNeapiConfig current = neapiConfig;
+        if (current == null) {
+            awaitNeapiRefresh(0);
+            return neapiConfig;
         }
-        return neapiConfig;
+        if (current.expired(now)) {
+            // 配置过期时先继续使用当前密钥，后台只允许一个刷新任务。
+            triggerNeapiRefresh(current.version());
+        }
+        return current;
     }
 
-    private synchronized void refreshNeapiConfig(int currentVersion) throws IOException {
-        fetchNeapiConfig(currentVersion);
+    private void refreshNeapiConfig(int currentVersion) throws IOException {
+        awaitNeapiRefresh(currentVersion);
+    }
+
+    private void awaitNeapiRefresh(int version) throws IOException {
+        CompletableFuture<Void> refresh;
+        synchronized (neapiRefreshLock) {
+            refresh = neapiRefreshFuture;
+            if (refresh == null) {
+                refresh = triggerNeapiRefreshLocked(version);
+            }
+        }
+        try {
+            refresh.join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            throw new IOException("neapi 配置刷新失败", cause == null ? e : cause);
+        }
+        if (neapiConfig == null) {
+            throw new IOException("neapi 配置不可用");
+        }
+    }
+
+    private void triggerNeapiRefresh(int version) {
+        synchronized (neapiRefreshLock) {
+            if (neapiRefreshFuture == null) {
+                triggerNeapiRefreshLocked(version);
+            }
+        }
+    }
+
+    private CompletableFuture<Void> triggerNeapiRefreshLocked(int version) {
+        CompletableFuture<Void> refresh = CompletableFuture.runAsync(() -> {
+            try {
+                fetchNeapiConfig(version);
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        });
+        neapiRefreshFuture = refresh;
+        refresh.whenComplete((ignored, error) -> {
+            synchronized (neapiRefreshLock) {
+                if (neapiRefreshFuture == refresh) {
+                    neapiRefreshFuture = null;
+                }
+            }
+        });
+        return refresh;
     }
 
     private void fetchNeapiConfig(int version) throws IOException {
