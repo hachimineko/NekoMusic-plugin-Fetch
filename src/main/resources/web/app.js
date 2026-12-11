@@ -284,6 +284,15 @@ function setNeteaseLoading() {
   $('netease-results-count').textContent = '加载中'
 }
 
+function requireNeteaseSuccess(payload, fallback = '网易云返回异常') {
+  const code = Number(payload?.code)
+  if (payload && payload.code !== undefined && payload.code !== null
+      && Number.isFinite(code) && code !== 200) {
+    throw new Error(payload.message || payload.msg || fallback)
+  }
+  return payload
+}
+
 function neteaseImageUrl(item, kind) {
   if (!item) return ''
   if (kind === 'song') return item.al?.picUrl || item.album?.picUrl || item.picUrl || ''
@@ -360,7 +369,7 @@ function firstArrayAt(root, paths) {
     }
     if (Array.isArray(value)) return value
   }
-  return []
+  return null
 }
 
 function inferNeteaseKind(item, fallback) {
@@ -389,7 +398,7 @@ function extractNeteaseItems(payload, fallbackKind) {
     'result',
     'hotAlbums'
   ])
-  if (candidates.length || Array.isArray(candidates)) return candidates
+  if (candidates) return candidates
   const direct = payload?.result || payload?.data || payload
   return direct && typeof direct === 'object' && !direct.code ? [direct] : []
 }
@@ -424,7 +433,10 @@ async function runNeteaseSearch() {
   currentNeteaseTitle = `搜索：${keywords}`
   setNeteaseLoading()
   try {
-    const data = await apiGet('/netease/search', { keywords, type, limit: 30, offset: 0 })
+    const data = requireNeteaseSuccess(
+      await apiGet('/netease/search', { keywords, type, limit: 30, offset: 0 }),
+      '网易云搜索失败'
+    )
     renderNeteaseItems(extractNeteaseItems(data, kind), kind, currentNeteaseTitle)
   } catch (error) {
     setNeteaseEmpty('搜索失败', error.message)
@@ -443,7 +455,10 @@ async function runNeteaseDiscover(kind) {
   currentNeteaseTitle = labels[kind] || '发现'
   setNeteaseLoading()
   try {
-    const data = await apiGet('/netease/discover', { kind, limit: 30, offset: 0 })
+    const data = requireNeteaseSuccess(
+      await apiGet('/netease/discover', { kind, limit: 30, offset: 0 }),
+      '网易云推荐内容需要登录后访问'
+    )
     renderNeteaseItems(extractNeteaseItems(data, currentNeteaseKind), currentNeteaseKind, currentNeteaseTitle)
   } catch (error) {
     setNeteaseEmpty('加载失败', error.message)
@@ -530,6 +545,7 @@ async function openNeteaseItem(kind, id) {
 
 async function openNeteaseSong(id) {
   const data = await apiGet('/netease/song', { id, withUrl: 1, withLyric: 1, level: 'hires' })
+  requireNeteaseSuccess(data?.detail, '歌曲详情加载失败')
   const song = data?.detail?.songs?.[0]
   if (!song) throw new Error('没有返回歌曲信息')
   setDetailHeader(song, 'song')
@@ -547,6 +563,7 @@ async function openNeteaseSong(id) {
 
 async function openNeteasePlaylist(id) {
   const data = await apiGet('/netease/playlist', { id, tracks: 1, limit: 200, offset: 0 })
+  requireNeteaseSuccess(data?.detail, '歌单详情加载失败')
   const playlist = data?.detail?.playlist
   if (!playlist) throw new Error('没有返回歌单信息')
   setDetailHeader(playlist, 'playlist')
@@ -565,6 +582,7 @@ async function openNeteasePlaylist(id) {
 
 async function openNeteaseAlbum(id) {
   const data = await apiGet('/netease/album', { id })
+  requireNeteaseSuccess(data, '专辑详情加载失败')
   const album = data?.album
   if (!album) throw new Error('没有返回专辑信息')
   setDetailHeader(album, 'album')
@@ -580,6 +598,7 @@ async function openNeteaseAlbum(id) {
 
 async function openNeteaseArtist(id) {
   const data = await apiGet('/netease/artist', { id, songs: 1, albums: 1, songLimit: 50, albumLimit: 30 })
+  requireNeteaseSuccess(data?.detail, '歌手详情加载失败')
   const detail = data?.detail
   const artist = detail?.artist || detail?.data?.artist || detail?.data || detail
   if (!artist || !artist.id) throw new Error('没有返回歌手信息')
@@ -604,6 +623,7 @@ async function loadNeteaseComments(resource, id) {
     limit: 12,
     offset: 0
   })
+  requireNeteaseSuccess(data, '评论加载失败')
   const comments = data?.hotComments || data?.comments || []
   if (!comments.length) {
     detailBlock('评论', '暂无评论')
