@@ -6,6 +6,7 @@ const message = $('message')
 
 const PAGE_META = {
   overview: ['概览', '查看下载服务和账号状态。'],
+  netease: ['网易云', '搜索、浏览网易云音乐内容，并查看歌曲详情。'],
   download: ['下载设置', '控制第三方来源的启用状态、音质和请求参数。'],
   accounts: ['账号登录', '登录凭据仅保存在插件自己的数据表中。'],
   filter: ['内容过滤', '只作用于第三方来源，在下载前拦截命中词条。'],
@@ -225,6 +226,410 @@ async function logout(prefix, path) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 网易云浏览
+// ---------------------------------------------------------------------------
+
+const NETEASE_KIND_LABELS = {
+  song: '单曲',
+  album: '专辑',
+  playlist: '歌单',
+  artist: '歌手',
+  comment: '评论'
+}
+
+let currentNeteaseKind = 'song'
+let currentNeteaseTitle = '搜索结果'
+
+function node(tag, className, text) {
+  const element = document.createElement(tag)
+  if (className) element.className = className
+  if (text !== undefined && text !== null) element.textContent = String(text)
+  return element
+}
+
+function clearNode(element) {
+  while (element.firstChild) element.removeChild(element.firstChild)
+}
+
+async function apiGet(path, params = {}) {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && String(value) !== '') {
+      query.set(key, String(value))
+    }
+  })
+  const suffix = query.toString()
+  return request(path + (suffix ? `?${suffix}` : ''))
+}
+
+function setNeteaseEmpty(title, description) {
+  const results = $('netease-results')
+  clearNode(results)
+  const empty = node('div', 'netease-empty')
+  empty.appendChild(node('span', 'netease-empty__icon', '♫'))
+  empty.appendChild(node('strong', '', title))
+  empty.appendChild(node('p', '', description))
+  results.appendChild(empty)
+  $('netease-results-title').textContent = currentNeteaseTitle
+  $('netease-results-count').textContent = '—'
+}
+
+function setNeteaseLoading() {
+  const results = $('netease-results')
+  clearNode(results)
+  const loading = node('div', 'result-message', '正在连接网易云…')
+  results.appendChild(loading)
+  $('netease-results-title').textContent = currentNeteaseTitle
+  $('netease-results-count').textContent = '加载中'
+}
+
+function neteaseImageUrl(item, kind) {
+  if (!item) return ''
+  if (kind === 'song') return item.al?.picUrl || item.album?.picUrl || item.picUrl || ''
+  if (kind === 'playlist') return item.coverImgUrl || item.picUrl || ''
+  if (kind === 'artist') return item.img1v1Url || item.picUrl || item.avatarUrl || ''
+  return item.picUrl || item.blurPicUrl || item.coverImgUrl || ''
+}
+
+function neteaseTitle(item, kind) {
+  return item?.name || item?.title || item?.nickname || '未命名'
+}
+
+function neteaseSubtitle(item, kind) {
+  if (!item) return ''
+  if (kind === 'song') {
+    const artists = item.ar || item.artists || []
+    const artist = artists.map((entry) => entry?.name).filter(Boolean).join(' / ')
+    const album = item.al?.name || item.album?.name || ''
+    return [artist, album].filter(Boolean).join(' · ') || `歌曲 ID ${item.id || ''}`
+  }
+  if (kind === 'album') {
+    const artist = item.artist?.name || (item.artists || []).map((entry) => entry?.name).filter(Boolean).join(' / ')
+    return [artist, item.publishTime ? new Date(item.publishTime).getFullYear() : ''].filter(Boolean).join(' · ')
+  }
+  if (kind === 'playlist') {
+    return [item.creator?.nickname, item.trackCount ? `${item.trackCount} 首` : ''].filter(Boolean).join(' · ')
+  }
+  if (kind === 'artist') {
+    return [item.alias?.join(' / '), item.albumSize ? `${item.albumSize} 张专辑` : ''].filter(Boolean).join(' · ')
+  }
+  return ''
+}
+
+function makeNeteaseCard(item, kind) {
+  const card = node('button', 'result-card')
+  card.type = 'button'
+  card.dataset.kind = kind
+  card.dataset.id = String(item.id || '')
+
+  const cover = node('span', 'result-card__cover')
+  const imageUrl = neteaseImageUrl(item, kind)
+  if (imageUrl) {
+    const img = node('img')
+    img.src = imageUrl
+    img.alt = ''
+    img.loading = 'lazy'
+    img.referrerPolicy = 'no-referrer'
+    cover.appendChild(img)
+  } else {
+    cover.textContent = kind === 'artist' ? '人' : kind === 'playlist' ? '单' : '♫'
+  }
+
+  const body = node('span', 'result-card__body')
+  body.appendChild(node('strong', '', neteaseTitle(item, kind)))
+  body.appendChild(node('span', '', neteaseSubtitle(item, kind)))
+  card.append(cover, body, node('span', 'result-card__type', NETEASE_KIND_LABELS[kind]))
+  card.addEventListener('click', () => {
+    document.querySelectorAll('.result-card').forEach((entry) => entry.classList.remove('is-active'))
+    card.classList.add('is-active')
+    openNeteaseItem(kind, item.id)
+  })
+  return card
+}
+
+function firstArrayAt(root, paths) {
+  for (const path of paths) {
+    let value = root
+    for (const part of path.split('.')) {
+      if (!value || typeof value !== 'object') {
+        value = null
+        break
+      }
+      value = value[part]
+    }
+    if (Array.isArray(value)) return value
+  }
+  return []
+}
+
+function inferNeteaseKind(item, fallback) {
+  if (!item || typeof item !== 'object') return fallback
+  if ('coverImgUrl' in item || 'trackCount' in item) return 'playlist'
+  if ('img1v1Url' in item || 'albumSize' in item || 'musicSize' in item) return 'artist'
+  if ('ar' in item || 'al' in item) return 'song'
+  if ('artist' in item || 'blurPicUrl' in item) return 'album'
+  return fallback
+}
+
+function extractNeteaseItems(payload, fallbackKind) {
+  if (Array.isArray(payload)) return payload
+  const candidates = firstArrayAt(payload, [
+    'result.songs',
+    'result.albums',
+    'result.playlists',
+    'result.artists',
+    'songs',
+    'albums',
+    'playlists',
+    'artists',
+    'recommend',
+    'data',
+    'list',
+    'result',
+    'hotAlbums'
+  ])
+  if (candidates.length || Array.isArray(candidates)) return candidates
+  const direct = payload?.result || payload?.data || payload
+  return direct && typeof direct === 'object' && !direct.code ? [direct] : []
+}
+
+function renderNeteaseItems(items, fallbackKind, title) {
+  currentNeteaseKind = fallbackKind
+  currentNeteaseTitle = title || '搜索结果'
+  const results = $('netease-results')
+  clearNode(results)
+  const valid = (items || []).filter((item) => item && item.id !== undefined)
+  if (!valid.length) {
+    setNeteaseEmpty('没有找到内容', '换一个关键词，或确认当前账号有权限访问该内容。')
+    return
+  }
+  valid.forEach((item) => {
+    results.appendChild(makeNeteaseCard(item, inferNeteaseKind(item, fallbackKind)))
+  })
+  $('netease-results-title').textContent = currentNeteaseTitle
+  $('netease-results-count').textContent = `${valid.length} 项`
+}
+
+async function runNeteaseSearch() {
+  const keywords = $('netease-query').value.trim()
+  if (!keywords) {
+    setMessage('请输入搜索关键词', true)
+    $('netease-query').focus()
+    return
+  }
+  const type = Number($('netease-search-type').value)
+  const kind = type === 10 ? 'album' : type === 1000 ? 'playlist' : type === 100 ? 'artist' : 'song'
+  currentNeteaseKind = kind
+  currentNeteaseTitle = `搜索：${keywords}`
+  setNeteaseLoading()
+  try {
+    const data = await apiGet('/netease/search', { keywords, type, limit: 30, offset: 0 })
+    renderNeteaseItems(extractNeteaseItems(data, kind), kind, currentNeteaseTitle)
+  } catch (error) {
+    setNeteaseEmpty('搜索失败', error.message)
+  }
+}
+
+async function runNeteaseDiscover(kind) {
+  const labels = {
+    'recommend-resource': '每日推荐歌单',
+    personalized: '个性推荐',
+    'new-songs': '新歌速递',
+    toplist: '热门榜单',
+    'top-artists': '热门歌手'
+  }
+  currentNeteaseKind = kind === 'top-artists' ? 'artist' : kind === 'new-songs' ? 'song' : 'playlist'
+  currentNeteaseTitle = labels[kind] || '发现'
+  setNeteaseLoading()
+  try {
+    const data = await apiGet('/netease/discover', { kind, limit: 30, offset: 0 })
+    renderNeteaseItems(extractNeteaseItems(data, currentNeteaseKind), currentNeteaseKind, currentNeteaseTitle)
+  } catch (error) {
+    setNeteaseEmpty('加载失败', error.message)
+  }
+}
+
+function setDetailLoading(title) {
+  $('netease-detail').hidden = false
+  $('netease-detail-title').textContent = title || '正在加载'
+  $('netease-detail-subtitle').textContent = '请稍候…'
+  $('netease-detail-cover').textContent = '♫'
+  clearNode($('netease-detail-actions'))
+  clearNode($('netease-detail-body'))
+}
+
+function setDetailHeader(item, kind, titleOverride) {
+  const imageUrl = neteaseImageUrl(item, kind)
+  const cover = $('netease-detail-cover')
+  clearNode(cover)
+  if (imageUrl) {
+    const img = node('img')
+    img.src = imageUrl
+    img.alt = ''
+    img.referrerPolicy = 'no-referrer'
+    cover.appendChild(img)
+  } else {
+    cover.textContent = kind === 'artist' ? '人' : kind === 'playlist' ? '单' : '♫'
+  }
+  $('netease-detail-title').textContent = titleOverride || neteaseTitle(item, kind)
+  $('netease-detail-subtitle').textContent = neteaseSubtitle(item, kind)
+}
+
+function detailBlock(title, content) {
+  const block = node('div', 'detail-block')
+  block.appendChild(node('h3', '', title))
+  if (typeof content === 'string') {
+    block.appendChild(node('p', '', content))
+  } else if (content) {
+    block.appendChild(content)
+  }
+  $('netease-detail-body').appendChild(block)
+  return block
+}
+
+function detailList(items, kind, onSelect) {
+  const list = node('ol', 'detail-list')
+  items.slice(0, 100).forEach((item, index) => {
+    const row = node('li')
+    row.appendChild(node('span', 'detail-list__index', String(index + 1).padStart(2, '0')))
+    const body = node('span')
+    const title = kind === 'song' ? item.name : neteaseTitle(item, kind)
+    body.appendChild(node('strong', '', title || '未命名'))
+    body.appendChild(node('small', '', neteaseSubtitle(item, kind)))
+    row.appendChild(body)
+    if (onSelect && item.id) {
+      row.style.cursor = 'pointer'
+      row.addEventListener('click', () => onSelect(item))
+    }
+    list.appendChild(row)
+  })
+  return list
+}
+
+function addDetailAction(label, handler) {
+  const button = node('button', 'button', label)
+  button.type = 'button'
+  button.addEventListener('click', handler)
+  $('netease-detail-actions').appendChild(button)
+}
+
+async function openNeteaseItem(kind, id) {
+  if (!id) return
+  setDetailLoading(`${NETEASE_KIND_LABELS[kind] || '内容'}详情`)
+  try {
+    if (kind === 'song') return await openNeteaseSong(id)
+    if (kind === 'playlist') return await openNeteasePlaylist(id)
+    if (kind === 'album') return await openNeteaseAlbum(id)
+    if (kind === 'artist') return await openNeteaseArtist(id)
+  } catch (error) {
+    clearNode($('netease-detail-body'))
+    detailBlock('加载失败', error.message)
+  }
+}
+
+async function openNeteaseSong(id) {
+  const data = await apiGet('/netease/song', { id, withUrl: 1, withLyric: 1, level: 'hires' })
+  const song = data?.detail?.songs?.[0]
+  if (!song) throw new Error('没有返回歌曲信息')
+  setDetailHeader(song, 'song')
+  const play = data?.url?.data?.[0]
+  detailBlock('歌曲信息', [
+    `歌曲 ID：${song.id}`,
+    `专辑：${song.al?.name || '未知'}`,
+    `时长：${formatDuration(song.dt)}`,
+    play?.url ? `可用音质：${play.level || '默认'} · ${play.type || 'mp3'}` : '当前账号暂无可用播放地址'
+  ].join('\n'))
+  addDetailAction('加载热门评论', () => loadNeteaseComments('song', song.id))
+  const lyric = data?.lyric?.lrc?.lyric || data?.lyric?.yrc?.lyric || ''
+  if (lyric) detailBlock('歌词预览', node('pre', 'lyric-preview', lyric.slice(0, 12000)))
+}
+
+async function openNeteasePlaylist(id) {
+  const data = await apiGet('/netease/playlist', { id, tracks: 1, limit: 200, offset: 0 })
+  const playlist = data?.detail?.playlist
+  if (!playlist) throw new Error('没有返回歌单信息')
+  setDetailHeader(playlist, 'playlist')
+  detailBlock('歌单信息', [
+    `创建者：${playlist.creator?.nickname || '未知'}`,
+    `歌曲数：${playlist.trackCount || 0}`,
+    `播放量：${playlist.playCount || 0}`,
+    playlist.description ? `简介：${playlist.description.slice(0, 500)}` : ''
+  ].filter(Boolean).join('\n'))
+  addDetailAction('加载歌单评论', () => loadNeteaseComments('playlist', playlist.id))
+  const tracks = data?.tracks?.songs || []
+  if (tracks.length) {
+    detailBlock('歌曲列表', detailList(tracks, 'song', (song) => openNeteaseSong(song.id)))
+  }
+}
+
+async function openNeteaseAlbum(id) {
+  const data = await apiGet('/netease/album', { id })
+  const album = data?.album
+  if (!album) throw new Error('没有返回专辑信息')
+  setDetailHeader(album, 'album')
+  detailBlock('专辑信息', [
+    `歌手：${album.artist?.name || (album.artists || []).map((artist) => artist.name).join(' / ') || '未知'}`,
+    `发行时间：${album.publishTime ? new Date(album.publishTime).toLocaleDateString() : '未知'}`,
+    album.description ? `简介：${album.description.slice(0, 500)}` : ''
+  ].filter(Boolean).join('\n'))
+  addDetailAction('加载专辑评论', () => loadNeteaseComments('album', album.id))
+  const songs = album.songs || []
+  if (songs.length) detailBlock('歌曲列表', detailList(songs, 'song', (song) => openNeteaseSong(song.id)))
+}
+
+async function openNeteaseArtist(id) {
+  const data = await apiGet('/netease/artist', { id, songs: 1, albums: 1, songLimit: 50, albumLimit: 30 })
+  const detail = data?.detail
+  const artist = detail?.artist || detail?.data?.artist || detail?.data || detail
+  if (!artist || !artist.id) throw new Error('没有返回歌手信息')
+  setDetailHeader(artist, 'artist')
+  detailBlock('歌手信息', [
+    `歌手 ID：${artist.id}`,
+    `专辑：${artist.albumSize || 0} 张`,
+    `单曲：${artist.musicSize || 0} 首`,
+    artist.briefDesc ? artist.briefDesc.slice(0, 800) : ''
+  ].filter(Boolean).join('\n'))
+  const songs = data?.songs?.songs || []
+  if (songs.length) detailBlock('热门歌曲', detailList(songs, 'song', (song) => openNeteaseSong(song.id)))
+  const albums = data?.albums?.hotAlbums || []
+  if (albums.length) detailBlock('专辑', detailList(albums, 'album', (album) => openNeteaseAlbum(album.id)))
+}
+
+async function loadNeteaseComments(resource, id) {
+  const resourceKey = resource === 'song' ? 'R_SO_4_' : resource === 'album' ? 'R_AL_3_' : 'A_PL_0_'
+  const data = await apiGet('/netease/comments', {
+    resource: resourceKey,
+    id,
+    limit: 12,
+    offset: 0
+  })
+  const comments = data?.hotComments || data?.comments || []
+  if (!comments.length) {
+    detailBlock('评论', '暂无评论')
+    return
+  }
+  const list = node('div')
+  comments.forEach((comment) => {
+    const item = node('div', 'comment-item')
+    item.appendChild(node('strong', '', comment.user?.nickname || '匿名用户'))
+    item.appendChild(node('p', '', comment.content || ''))
+    list.appendChild(item)
+  })
+  detailBlock('评论', list)
+}
+
+function formatDuration(milliseconds) {
+  const total = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = String(total % 60).padStart(2, '0')
+  return `${minutes}:${seconds}`
+}
+
+function closeNeteaseDetail() {
+  $('netease-detail').hidden = true
+}
+
 $('save').addEventListener('click', saveSettings)
 $('netease-login').addEventListener('click', startNeteaseLogin)
 $('qq-login').addEventListener('click', startQqLogin)
@@ -236,5 +641,13 @@ $('content-blacklist').addEventListener('input', () => {
 })
 $('netease-enabled').addEventListener('change', updateOverview)
 $('qq-enabled').addEventListener('change', updateOverview)
+$('netease-search-button').addEventListener('click', runNeteaseSearch)
+$('netease-query').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') runNeteaseSearch()
+})
+document.querySelectorAll('[data-netease-discover]').forEach((button) => {
+  button.addEventListener('click', () => runNeteaseDiscover(button.dataset.neteaseDiscover))
+})
+$('netease-detail-close').addEventListener('click', closeNeteaseDetail)
 
 loadSettings()

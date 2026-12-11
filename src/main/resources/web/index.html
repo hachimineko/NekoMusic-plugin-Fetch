@@ -21,6 +21,9 @@
         <button class="nav-item is-active" type="button" data-page="overview">
           <span class="nav-item__icon">◫</span><span>概览</span>
         </button>
+        <button class="nav-item" type="button" data-page="netease">
+          <span class="nav-item__icon">♫</span><span>网易云</span>
+        </button>
         <button class="nav-item" type="button" data-page="download">
           <span class="nav-item__icon">⇩</span><span>下载设置</span>
         </button>
@@ -94,11 +97,76 @@
               <button class="quick-card" type="button" data-goto="accounts">
                 <span>◎</span><strong>账号登录</strong><small>扫码提升取链成功率</small>
               </button>
+              <button class="quick-card" type="button" data-goto="netease">
+                <span>♫</span><strong>网易云浏览</strong><small>搜索歌曲、歌单与歌手</small>
+              </button>
               <button class="quick-card" type="button" data-goto="filter">
                 <span>≡</span><strong>内容过滤</strong><small>第三方来源入库前拦截</small>
               </button>
             </div>
           </article>
+        </section>
+
+        <section class="page-panel" data-panel="netease">
+          <div class="section-heading">
+            <div><h2>网易云音乐</h2><p>搜索、浏览歌单与歌手，并查看歌曲信息和评论。</p></div>
+            <span class="api-badge">NEAPI · WEAPI</span>
+          </div>
+
+          <article class="panel netease-search-panel">
+            <div class="netease-search-bar">
+              <label class="search-field">
+                <span class="sr-only">搜索关键词</span>
+                <input id="netease-query" type="search" placeholder="搜索歌曲、专辑、歌单或歌手…" autocomplete="off">
+              </label>
+              <select id="netease-search-type" aria-label="搜索类型">
+                <option value="1">单曲</option>
+                <option value="10">专辑</option>
+                <option value="1000">歌单</option>
+                <option value="100">歌手</option>
+              </select>
+              <button id="netease-search-button" class="button button--primary" type="button">搜索</button>
+            </div>
+            <div class="discovery-strip" aria-label="网易云快捷入口">
+              <button type="button" data-netease-discover="recommend-resource">每日推荐歌单</button>
+              <button type="button" data-netease-discover="personalized">个性推荐</button>
+              <button type="button" data-netease-discover="new-songs">新歌速递</button>
+              <button type="button" data-netease-discover="toplist">热门榜单</button>
+              <button type="button" data-netease-discover="top-artists">热门歌手</button>
+            </div>
+          </article>
+
+          <div class="netease-workspace">
+            <div class="netease-results-column">
+              <div class="results-heading">
+                <div><span class="panel__eyebrow">DISCOVER</span><h2 id="netease-results-title">开始探索</h2></div>
+                <span id="netease-results-count" class="results-count">—</span>
+              </div>
+              <div id="netease-results" class="netease-results">
+                <div class="netease-empty">
+                  <span class="netease-empty__icon">♫</span>
+                  <strong>搜索一首歌，或从上面的快捷入口开始</strong>
+                  <p>登录账号后，每日推荐和需要登录态的内容会自动可用。</p>
+                </div>
+              </div>
+            </div>
+
+            <aside id="netease-detail" class="panel netease-detail" hidden>
+              <div class="netease-detail__head">
+                <span class="panel__eyebrow">DETAIL</span>
+                <button id="netease-detail-close" class="icon-button" type="button" aria-label="关闭详情">×</button>
+              </div>
+              <div class="netease-detail__hero">
+                <div id="netease-detail-cover" class="detail-cover">♫</div>
+                <div>
+                  <h2 id="netease-detail-title">详情</h2>
+                  <p id="netease-detail-subtitle"></p>
+                </div>
+              </div>
+              <div id="netease-detail-actions" class="detail-actions"></div>
+              <div id="netease-detail-body" class="detail-body"></div>
+            </aside>
+          </div>
         </section>
 
         <section class="page-panel" data-panel="download">
