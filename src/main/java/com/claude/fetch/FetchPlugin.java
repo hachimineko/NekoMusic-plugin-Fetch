@@ -75,7 +75,8 @@ public final class FetchPlugin implements NekoPlugin {
         context.hooks()
                 .target("com.neko.music.handlers.MusicSearchHandler")
                 .method("searchMusic", String.class)
-                .after((invocation, result) -> searchMissingTrack(invocation, result, fetchHandler));
+                .after((invocation, result) -> searchMissingTrack(invocation, result, fetchHandler))
+                .install();
         context.logger().info("Fetch 插件已加载：第三方下载、登录凭据与设置页面可用");
     }
 
