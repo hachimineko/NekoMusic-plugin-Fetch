@@ -48,20 +48,28 @@ public final class FetchHandler {
         if (request == null) {
             return ExternalFetchResult.failure("Fetch 请求为空");
         }
+        logger.info("Fetch 请求开始 source={} id={} title={} artist={}",
+                request.source(), request.sourceId(), request.title(), request.artist());
         if (!context.musicIngest().hasCapacity()) {
+            logger.warn("Fetch 请求被跳过：存储空间不足 title={}", request.title());
             return ExternalFetchResult.failure("存储空间不足，已暂停第三方下载入库");
         }
         Optional<String> blocked = ContentFilter.match(
                 config.getContentBlacklistKeywords(), request.title(), request.artist(), request.album());
         if (blocked.isPresent()) {
+            logger.info("Fetch 请求被内容过滤拦截 title={} keyword={}", request.title(), blocked.get());
             return ExternalFetchResult.failure("内容命中过滤规则: " + blocked.get());
         }
         Path workDir = null;
         try {
             workDir = Files.createTempDirectory(context.dataDirectory(), "fetch-");
             ExternalFetchResult exact = tryExactNetease(request, workDir, progress);
-            if (exact != null) {
+            if (exact != null && exact.success()) {
                 return exact;
+            }
+            if (exact != null) {
+                logger.info("网易云歌曲 ID 直取未成功，继续执行关键词搜索 source={} id={} title={}: {}",
+                        request.source(), request.sourceId(), request.title(), exact.message());
             }
             ExternalFetchResult neteaseResult = searchAndFetchNetease(request, workDir, progress);
             if (neteaseResult.success()) {
@@ -76,6 +84,9 @@ public final class FetchHandler {
                     return qqResult;
                 }
             }
+            logger.warn("Fetch 请求未取得可入库曲目 source={} id={} title={} netease={} qqEnabled={}",
+                    request.source(), request.sourceId(), request.title(),
+                    neteaseResult.message(), config.isQqSearchFillEnabled());
             return neteaseResult.handled()
                     ? neteaseResult
                     : ExternalFetchResult.failure("站内未命中，且 Fetch 插件未能从外部来源取得可下载曲目");
@@ -113,6 +124,8 @@ public final class FetchHandler {
         try {
             List<NeteaseCloudMusicClient.NeteaseSongCandidate> candidates =
                     searchCandidates(request.title(), request.artist());
+            logger.info("网易云搜索完成 title={} artist={} candidates={}",
+                    request.title(), request.artist(), candidates.size());
             for (NeteaseCloudMusicClient.NeteaseSongCandidate candidate : candidates) {
                 try {
                     Optional<PluginMusicIngest.Result> result =
@@ -216,6 +229,8 @@ public final class FetchHandler {
         }
         try {
             List<QQMusicClient.QqSongCandidate> candidates = searchQqCandidates(request.title(), request.artist());
+            logger.info("QQ 音乐搜索完成 title={} artist={} candidates={}",
+                    request.title(), request.artist(), candidates.size());
             for (QQMusicClient.QqSongCandidate candidate : candidates) {
                 try {
                     Optional<PluginMusicIngest.Result> result =
@@ -322,7 +337,7 @@ public final class FetchHandler {
         List<NeteaseCloudMusicClient.NeteaseSongCandidate> merged = new ArrayList<>();
         for (String query : searchQueries(title, artist)) {
             for (NeteaseCloudMusicClient.NeteaseSongCandidate candidate : netease.searchSongs(query, 12)) {
-                if (isRelevant(candidate.title(), candidate.artist(), title, artist)
+                if (isRelevant(candidate.title(), candidate.artist(), candidate.album(), title, artist)
                         && merged.stream().noneMatch(item -> item.id() == candidate.id())) {
                     merged.add(candidate);
                 }
@@ -340,7 +355,7 @@ public final class FetchHandler {
         List<QQMusicClient.QqSongCandidate> merged = new ArrayList<>();
         for (String query : searchQueries(title, artist)) {
             for (QQMusicClient.QqSongCandidate candidate : qq.searchSongs(query, 12)) {
-                if (isRelevant(candidate.title(), candidate.artist(), title, artist)
+                if (isRelevant(candidate.title(), candidate.artist(), candidate.album(), title, artist)
                         && merged.stream().noneMatch(item -> item.mid().equals(candidate.mid()))) {
                     merged.add(candidate);
                 }
@@ -366,21 +381,39 @@ public final class FetchHandler {
         return queries;
     }
 
-    private static boolean isRelevant(String candidateTitle, String candidateArtist,
-                                      String requestTitle, String requestArtist) {
+    static boolean isRelevant(String candidateTitle, String candidateArtist, String candidateAlbum,
+                              String requestTitle, String requestArtist) {
         String title = normalize(requestTitle);
         String artist = normalize(requestArtist);
         String cTitle = normalize(candidateTitle);
         String cArtist = normalize(candidateArtist);
+        String cAlbum = normalize(candidateAlbum);
         if (cTitle.isBlank()) {
             return false;
         }
-        boolean titleMatch = cTitle.equals(title) || cTitle.contains(title) || title.contains(cTitle);
+        boolean titleMatch = containsEquivalent(cTitle, title)
+                || containsEquivalent(cAlbum, title);
         if (!titleMatch) {
             return false;
         }
-        return artist.isBlank() || cArtist.isBlank()
-                || cArtist.contains(artist) || artist.contains(cArtist);
+        return artist.isBlank() || cArtist.isBlank() || containsEquivalent(cArtist, artist);
+    }
+
+    private static boolean containsEquivalent(String container, String value) {
+        if (container.isBlank() || value.isBlank()) {
+            return false;
+        }
+        String compactContainer = compact(container);
+        String compactValue = compact(value);
+        return container.equals(value)
+                || container.contains(value)
+                || value.contains(container)
+                || (!compactContainer.isBlank() && !compactValue.isBlank()
+                && (compactContainer.contains(compactValue) || compactValue.contains(compactContainer)));
+    }
+
+    private static String compact(String value) {
+        return value.replaceAll("[\\p{P}\\p{S}\\s]+", "");
     }
 
     private static int score(Object candidate, String requestTitle, String requestArtist) {

@@ -462,9 +462,17 @@ public class NeteaseCloudMusicClient {
         for (JsonNode song : songs) {
             long id = song.path("id").asLong(0);
             String title = textOrEmpty(song.path("name"));
+            if (title.isEmpty()) {
+                title = textOrEmpty(song.path("title"));
+            }
+            JsonNode artists = song.has("ar") ? song.path("ar") : song.path("artists");
+            JsonNode album = song.has("al") ? song.path("al") : song.path("album");
             if (id > 0 && !title.isEmpty()) {
-                result.add(new NeteaseSongCandidate(id, title, joinArtists(song.path("ar")),
-                        textOrEmpty(song.path("al").path("name")), song.path("dt").asInt(0)));
+                int durationMs = song.has("dt")
+                        ? song.path("dt").asInt(0)
+                        : song.path("duration").asInt(0);
+                result.add(new NeteaseSongCandidate(id, title, joinArtists(artists),
+                        textOrEmpty(album.path("name")), durationMs));
             }
         }
         return result;

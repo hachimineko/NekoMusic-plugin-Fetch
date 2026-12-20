@@ -6,9 +6,15 @@ import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.client.QQMusicLoginService;
 import com.neko.music.plugin.api.ExternalFetchProgress;
 import com.neko.music.plugin.api.ExternalFetchRequest;
+import com.neko.music.plugin.api.ExternalFetchResult;
 import com.neko.music.plugin.api.HookResult;
+import com.neko.music.plugin.api.MethodInvocation;
 import com.neko.music.plugin.api.NekoPlugin;
 import com.neko.music.plugin.api.PluginContext;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.List;
 
 /** 第三方音频取链、下载、登录凭据与设置。 */
 public final class FetchPlugin implements NekoPlugin {
@@ -17,6 +23,7 @@ public final class FetchPlugin implements NekoPlugin {
     private FetchConfig config;
     private NeteaseCloudMusicClient netease;
     private QQMusicClient qq;
+    private final ThreadLocal<Boolean> searchFallbackInProgress = new ThreadLocal<>();
 
     @Override
     public void onLoad(PluginContext context) throws Exception {
@@ -65,7 +72,55 @@ public final class FetchPlugin implements NekoPlugin {
                     return HookResult.replace(fetchHandler.fetch(request, progress));
                 })
                 .install();
+        context.hooks()
+                .target("com.neko.music.handlers.MusicSearchHandler")
+                .method("searchMusic", String.class)
+                .after((invocation, result) -> searchMissingTrack(invocation, result, fetchHandler));
         context.logger().info("Fetch 插件已加载：第三方下载、登录凭据与设置页面可用");
+    }
+
+    /**
+     * 普通后台搜索只查站内索引，未命中时原先不会进入 ExternalFetchBridge。
+     * 在搜索方法返回空结果后补一次第三方取链；入库完成后重放一次原搜索，
+     * 这样后台搜索可以直接拿到刚入库的曲目，同时不会改变宿主搜索的响应格式。
+     */
+    private Object searchMissingTrack(MethodInvocation invocation, Object result, FetchHandler fetchHandler)
+            throws Throwable {
+        if (!(result instanceof List<?> rows) || !rows.isEmpty()
+                || Boolean.TRUE.equals(searchFallbackInProgress.get())) {
+            return result;
+        }
+        Object[] arguments = invocation.arguments();
+        if (arguments.length == 0 || !(arguments[0] instanceof String query) || query.isBlank()) {
+            return result;
+        }
+
+        searchFallbackInProgress.set(true);
+        try {
+            context.logger().info("站内搜索未命中，开始第三方补全 query={}", query);
+            ExternalFetchResult fetched = fetchHandler.fetch(
+                    new ExternalFetchRequest("search", "", query.trim(), "", "", 0), null);
+            if (!fetched.success()) {
+                context.logger().warn("第三方搜索补全失败 query={}: {}", query, fetched.message());
+                return result;
+            }
+
+            context.logger().info("第三方搜索补全成功 query={} musicId={}，重放站内搜索",
+                    query, fetched.musicId());
+            Method method = invocation.method();
+            if (method == null || invocation.receiver() == null) {
+                context.logger().warn("第三方搜索补全成功但无法重放站内搜索 query={}", query);
+                return result;
+            }
+            try {
+                method.setAccessible(true);
+                return method.invoke(invocation.receiver(), arguments);
+            } catch (InvocationTargetException e) {
+                throw e.getCause() == null ? e : e.getCause();
+            }
+        } finally {
+            searchFallbackInProgress.remove();
+        }
     }
 
     @Override
