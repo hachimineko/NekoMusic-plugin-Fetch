@@ -104,6 +104,8 @@ func (h *helper) handle(req request) (any, *rpcError, bool) {
 	switch req.Method {
 	case "status":
 		return h.status(), nil, false
+	case "account":
+		return h.accountData(), nil, false
 	case "login_start":
 		var p struct {
 			Username string `json:"username"`
@@ -239,6 +241,47 @@ func (h *helper) status() map[string]any {
 		"regions":      h.mgr.Regions(),
 		"loginPending": pending,
 	}
+}
+
+func (h *helper) accountData() map[string]any {
+	h.mu.Lock()
+	pending := h.pendingLoginID != ""
+	h.mu.Unlock()
+	out := map[string]any{
+		"ready":        h.mgr.Ready(),
+		"accounts":     h.mgr.Accounts(),
+		"loginPending": pending,
+	}
+	if !h.mgr.Ready() {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	tok, err := h.mgr.MediaUserToken(ctx, "", false)
+	if err == nil {
+		out["region"] = strings.ToLower(strings.TrimSpace(tok.Region))
+		out["account"] = firstNonEmpty(tok.AccountName, tok.AccountID)
+		out["accountId"] = tok.AccountID
+		if profile, profileErr := h.mgr.AMPClient().UserProfile(ctx, tok.MusicToken); profileErr == nil {
+			out["profile"] = map[string]any{
+				"id":                 profile.SocialID,
+				"name":               profile.Name,
+				"handle":             profile.Handle,
+				"avatarUrl":          profile.AvatarURL,
+				"subscriptionActive": profile.SubscriptionActive,
+			}
+		} else {
+			out["profileError"] = profileErr.Error()
+		}
+	} else {
+		out["tokenError"] = err.Error()
+	}
+	if subscription, subErr := h.mgr.SubscriptionStatus(ctx, ""); subErr == nil {
+		out["subscription"] = subscription
+	} else {
+		out["subscriptionError"] = subErr.Error()
+	}
+	return out
 }
 
 func (h *helper) logout() {

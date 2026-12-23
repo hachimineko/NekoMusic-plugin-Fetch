@@ -8,6 +8,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -26,6 +27,13 @@ class AppleNativeAuthTest {
             assertTrue(status.available());
             assertFalse(status.ready());
             assertTrue(status.accounts().isEmpty());
+
+            AppleNativeAuth.AccountData accountData = auth.accountData();
+            assertTrue(accountData.available());
+            assertFalse(accountData.ready());
+            assertTrue(accountData.accounts().isEmpty());
+            assertNull(accountData.profile());
+            assertNull(accountData.subscription());
 
             AppleNativeAuth.NativeAuthException credentials = assertThrows(
                     AppleNativeAuth.NativeAuthException.class,

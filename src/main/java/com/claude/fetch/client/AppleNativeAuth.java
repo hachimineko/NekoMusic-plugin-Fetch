@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 public final class AppleNativeAuth implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(AppleNativeAuth.class);
-    private static final String HELPER_REVISION = "amcore-1.7.1-1";
+    private static final String HELPER_REVISION = "amcore-1.7.1-2";
     private static final String LINUX_AMD64_RESOURCE = "/apple/bin/amlogin-linux-amd64";
     private static final long TOKEN_CACHE_MILLIS = 30_000L;
 
@@ -90,6 +90,77 @@ public final class AppleNativeAuth implements AutoCloseable {
         } catch (IOException e) {
             logger.warn("Apple ID 登录助手状态检查失败: {}", e.getMessage());
             return Status.unavailable();
+        }
+    }
+
+    public AccountData accountData() throws IOException {
+        if (!isPlatformSupported()) {
+            return AccountData.unavailable();
+        }
+        JsonNode result = rpc("account", null);
+        boolean ready = result.path("ready").asBoolean(false);
+        boolean loginPending = result.path("loginPending").asBoolean(false);
+        List<Account> accounts = parseAccounts(result);
+        String region = result.path("region").asText("").toLowerCase(Locale.ROOT);
+        String account = result.path("account").asText("");
+        String accountId = result.path("accountId").asText("");
+
+        Profile profile = null;
+        JsonNode profileNode = result.path("profile");
+        if (profileNode.isObject() && !profileNode.isEmpty()) {
+            Boolean subscriptionActive = null;
+            if (profileNode.path("subscriptionActive").isBoolean()) {
+                subscriptionActive = profileNode.path("subscriptionActive").asBoolean();
+            }
+            profile = new Profile(
+                    profileNode.path("id").asText(""),
+                    profileNode.path("name").asText(""),
+                    profileNode.path("handle").asText(""),
+                    profileNode.path("avatarUrl").asText(""),
+                    subscriptionActive);
+        }
+
+        Subscription subscription = null;
+        JsonNode subscriptionNode = result.path("subscription");
+        if (subscriptionNode.isObject() && !subscriptionNode.isEmpty()) {
+            Boolean active = null;
+            if (subscriptionNode.path("active").isBoolean()) {
+                active = subscriptionNode.path("active").asBoolean();
+            } else if (subscriptionNode.path("active").isNull()) {
+                active = null;
+            }
+            Long expiresAt = parseIsoMillis(subscriptionNode.path("expires_at").asText(""));
+            subscription = new Subscription(
+                    active,
+                    subscriptionNode.path("state").asText(""),
+                    subscriptionNode.path("raw_status").asText(""),
+                    expiresAt,
+                    subscriptionNode.path("is_family").asBoolean(false),
+                    subscriptionNode.path("reason").asText(""),
+                    subscriptionNode.path("source").asText(""));
+        }
+
+        return new AccountData(
+                true,
+                ready,
+                loginPending,
+                List.copyOf(accounts),
+                region,
+                account,
+                accountId,
+                profile,
+                subscription);
+    }
+
+    public AccountData accountDataOrUnavailable() {
+        if (!isPlatformSupported()) {
+            return AccountData.unavailable();
+        }
+        try {
+            return accountData();
+        } catch (IOException e) {
+            logger.warn("Apple ID 账号数据查询失败: {}", e.getMessage());
+            return AccountData.unavailable();
         }
     }
 
@@ -214,6 +285,30 @@ public final class AppleNativeAuth implements AutoCloseable {
                 stopProcess();
                 throw new IOException("Apple ID 登录助手通信失败: " + e.getMessage(), e);
             }
+        }
+    }
+
+    private List<Account> parseAccounts(JsonNode result) {
+        List<Account> accounts = new ArrayList<>();
+        for (JsonNode item : result.path("accounts")) {
+            accounts.add(new Account(
+                    item.path("id").asText(""),
+                    item.path("name").asText(""),
+                    item.path("region").asText(""),
+                    item.path("ready").asBoolean(false),
+                    item.path("default").asBoolean(false)));
+        }
+        return accounts;
+    }
+
+    private static Long parseIsoMillis(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.Instant.parse(value.trim()).toEpochMilli();
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -380,6 +475,23 @@ public final class AppleNativeAuth implements AutoCloseable {
 
     public record Account(String id, String name, String region,
                           boolean ready, boolean defaultAccount) {
+    }
+
+    public record AccountData(boolean available, boolean ready, boolean loginPending,
+                              List<Account> accounts, String region, String account,
+                              String accountId, Profile profile, Subscription subscription) {
+        public static AccountData unavailable() {
+            return new AccountData(false, false, false, List.of(), "", "", "", null, null);
+        }
+    }
+
+    public record Profile(String id, String name, String handle, String avatarUrl,
+                          Boolean subscriptionActive) {
+    }
+
+    public record Subscription(Boolean active, String state, String rawStatus,
+                               Long expiresAtMillis, boolean family, String reason,
+                               String source) {
     }
 
     public record LoginResult(boolean needsTwoFactor, String loginId, TokenInfo token) {

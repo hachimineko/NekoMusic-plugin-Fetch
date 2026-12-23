@@ -2,6 +2,7 @@ const API_BASE = '/api/plugin/fetch'
 const token = localStorage.getItem('userToken') || ''
 let neteaseAccount = null
 let qqAccount = null
+let appleAccount = null
 let appleNativeAvailable = true
 let appleLoginId = ''
 
@@ -137,6 +138,74 @@ function applyNeteaseAccountDetails(data) {
       || (!hasVip && accountLevel <= 0 && summary.length === 0 && !profileSignature)
 }
 
+function storefrontLabel(code) {
+  const value = String(code || '').trim().toUpperCase()
+  if (!value) return ''
+  const labels = {
+    CN: '中国大陆',
+    US: '美国',
+    JP: '日本',
+    HK: '香港',
+    TW: '台湾',
+    SG: '新加坡',
+    GB: '英国',
+    CA: '加拿大',
+    AU: '澳大利亚',
+    KR: '韩国',
+    DE: '德国',
+    FR: '法国'
+  }
+  return labels[value] || value
+}
+
+function applyAppleAccountDetails(data) {
+  const loggedIn = !!data?.loggedIn
+  const dataBox = $('apple-account-data')
+  const subscription = $('apple-subscription')
+  const storefront = $('apple-storefront')
+  const handle = $('apple-handle')
+  const stats = $('apple-stats')
+
+  const active = data?.subscriptionActive
+  const hasSubscription = loggedIn && (typeof active === 'boolean' || !!data?.subscriptionState)
+  subscription.hidden = !hasSubscription
+  if (hasSubscription) {
+    subscription.textContent = active === true
+      ? '订阅有效'
+      : active === false
+        ? '未订阅'
+        : (String(data?.subscriptionState || '订阅状态未知'))
+    subscription.classList.toggle('account-chip--vip', active === true)
+  } else {
+    subscription.classList.remove('account-chip--vip')
+  }
+
+  const storeLabel = loggedIn ? storefrontLabel(data?.storefront) : ''
+  storefront.hidden = !storeLabel
+  storefront.textContent = storeLabel
+
+  const handleValue = loggedIn ? String(data?.handle || '').trim() : ''
+  handle.hidden = !handleValue
+  if (handleValue) {
+    handle.textContent = handleValue.startsWith('@') ? handleValue : `@${handleValue}`
+  }
+
+  const summary = []
+  if (loggedIn && data?.accountId) summary.push(`账号 ${data.accountId}`)
+  if (loggedIn && data?.subscriptionExpiresAt) {
+    summary.push(`订阅到期 ${formatAccountDate(data.subscriptionExpiresAt)}`)
+  }
+  if (loggedIn && data?.subscriptionFamily) summary.push('家庭订阅')
+  const subscriptionReason = loggedIn && data?.subscriptionActive !== true
+    ? String(data?.subscriptionReason || '').trim()
+    : ''
+  if (subscriptionReason) summary.push(subscriptionReason)
+  stats.textContent = summary.join(' · ')
+  stats.hidden = summary.length === 0
+  dataBox.hidden = !loggedIn
+    || (!hasSubscription && !storeLabel && !handleValue && summary.length === 0)
+}
+
 function applyQqAccountDetails(data) {
   const loggedIn = !!data?.loggedIn
   const dataBox = $('qq-account-data')
@@ -181,6 +250,9 @@ function applyAccount(prefix, data) {
   if (prefix === 'netease') {
     neteaseAccount = data || null
     applyNeteaseAccountDetails(neteaseAccount)
+  } else if (prefix === 'apple') {
+    appleAccount = data || null
+    applyAppleAccountDetails(appleAccount)
   } else if (prefix === 'qq') {
     qqAccount = data || null
     applyQqAccountDetails(qqAccount)
@@ -201,6 +273,8 @@ function applyAccount(prefix, data) {
     img.alt = ''
     img.referrerPolicy = 'no-referrer'
     avatar.appendChild(img)
+  } else if (!loggedIn) {
+    avatar.textContent = prefix === 'apple' ? 'A' : prefix === 'netease' ? '云' : 'Q'
   }
 }
 

@@ -96,7 +96,12 @@ public class AppleMusicClient {
     }
 
     public record AppleAccountStatus(boolean configured, boolean loggedIn,
-                                     String storefront, String nickname) {
+                                     String storefront, String nickname, String handle,
+                                     String avatarUrl, Boolean subscriptionActive) {
+        public AppleAccountStatus(boolean configured, boolean loggedIn,
+                                  String storefront, String nickname) {
+            this(configured, loggedIn, storefront, nickname, "", "", null);
+        }
     }
 
     public record DownloadedAudio(Path audioFile, int durationSeconds) {
@@ -198,21 +203,50 @@ public class AppleMusicClient {
     public AppleAccountStatus fetchAccountStatus() {
         String token = userToken();
         if (token.isBlank()) {
-            return new AppleAccountStatus(false, false, "", "");
+            return new AppleAccountStatus(false, false, "", "", "", "", null);
         }
         try {
             String storefront = fetchStorefrontForToken(token);
             String nickname = "";
+            String handle = "";
+            String avatarUrl = "";
+            Boolean subscriptionActive = null;
             try {
                 JsonNode profile = ampGet("/v1/me/social-profile", Map.of("l", LYRICS_LANGUAGE), true);
-                nickname = profile == null ? ""
-                        : text(profile.path("data").path(0).path("attributes"), "name");
+                if (profile != null) {
+                    JsonNode attributes = profile.path("data").path(0).path("attributes");
+                    nickname = text(attributes, "name");
+                    handle = text(attributes, "handle");
+                    avatarUrl = normalizeArtworkUrl(text(attributes.path("artwork"), "url"));
+                }
             } catch (IOException ignored) {
             }
-            return new AppleAccountStatus(true, true, storefront, nickname);
+            try {
+                JsonNode account = ampGet("/v1/me/account", Map.of("meta", "subscription"), true);
+                if (account != null) {
+                    JsonNode active = account.path("meta").path("subscription").path("active");
+                    if (active.isBoolean()) {
+                        subscriptionActive = active.asBoolean();
+                    } else if (active.isTextual()) {
+                        String value = active.asText("").trim().toLowerCase(Locale.ROOT);
+                        if ("true".equals(value) || "1".equals(value)) {
+                            subscriptionActive = true;
+                        } else if ("false".equals(value) || "0".equals(value)) {
+                            subscriptionActive = false;
+                        }
+                    }
+                    if (avatarUrl.isBlank()) {
+                        JsonNode attributes = account.path("data").path(0).path("attributes");
+                        avatarUrl = normalizeArtworkUrl(text(attributes.path("avatarArtwork"), "url"));
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+            return new AppleAccountStatus(true, true, storefront, nickname, handle,
+                    avatarUrl, subscriptionActive);
         } catch (IOException | RuntimeException e) {
             logger.info("Apple Music 凭据状态检查失败: {}", e.getMessage());
-            return new AppleAccountStatus(true, false, "", "");
+            return new AppleAccountStatus(true, false, "", "", "", "", null);
         }
     }
 
@@ -1099,6 +1133,17 @@ public class AppleMusicClient {
         }
         JsonNode value = node.path(field);
         return value.isTextual() ? value.asText("") : "";
+    }
+
+    private static String normalizeArtworkUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.trim()
+                .replace("{w}", "300")
+                .replace("{h}", "300")
+                .replace("{size}", "300")
+                .replace("{c}", "bb");
     }
 
     private static String text(String raw) {

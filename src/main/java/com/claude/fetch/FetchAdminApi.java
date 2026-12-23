@@ -112,20 +112,7 @@ public final class FetchAdminApi {
             return;
         }
         noStore(response);
-        AppleMusicClient.AppleAccountStatus status = apple.fetchAccountStatus();
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("configured", status.configured());
-        data.put("loggedIn", status.loggedIn());
-        data.put("nickname", status.nickname().isBlank()
-                ? (status.loggedIn() ? "Apple Music" : "未登录") : status.nickname());
-        data.put("avatarUrl", "");
-        data.put("userId", 0L);
-        data.put("storefront", status.storefront());
-        AppleNativeAuth.Status nativeStatus = appleNative.statusOrUnavailable();
-        data.put("nativeAvailable", nativeStatus.available());
-        data.put("nativeReady", nativeStatus.ready());
-        data.put("nativeLoginPending", nativeStatus.loginPending());
-        success(response, data);
+        success(response, appleStatusPayload(apple.fetchAccountStatus()));
     }
 
     public void appleNativeLoginStart(HttpServletRequest request, HttpServletResponse response)
@@ -388,21 +375,91 @@ public final class FetchAdminApi {
     private Map<String, Object> appleLoginSuccess(AppleNativeAuth.TokenInfo token) throws Exception {
         persist(Map.of(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, token.token()));
         AppleMusicClient.AppleAccountStatus status = apple.fetchAccountStatus();
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("configured", true);
-        data.put("loggedIn", true);
-        data.put("nickname", !status.nickname().isBlank()
-                ? status.nickname()
-                : (token.account().isBlank() ? "Apple Music" : token.account()));
-        data.put("avatarUrl", "");
-        data.put("userId", 0L);
-        data.put("storefront", !status.storefront().isBlank()
-                ? status.storefront()
-                : token.region());
+        Map<String, Object> data = appleStatusPayload(status);
+        if (!token.account().isBlank()
+                && String.valueOf(data.getOrDefault("nickname", "")).isBlank()) {
+            data.put("nickname", token.account());
+        }
         data.put("status", "ok");
-        data.put("nativeAvailable", appleNative.isPlatformSupported());
         data.put("nativeReady", true);
         return data;
+    }
+
+    private Map<String, Object> appleStatusPayload(AppleMusicClient.AppleAccountStatus status) {
+        AppleNativeAuth.AccountData nativeData = appleNative.accountDataOrUnavailable();
+        String nickname = firstNonBlank(status.nickname());
+        String handle = firstNonBlank(status.handle());
+        String avatarUrl = firstNonBlank(status.avatarUrl());
+        String storefront = firstNonBlank(status.storefront());
+        Boolean subscriptionActive = status.subscriptionActive();
+        String accountId = "";
+        String profileId = "";
+
+        if (nativeData.available() && nativeData.ready()) {
+            if (nativeData.profile() != null) {
+                AppleNativeAuth.Profile profile = nativeData.profile();
+                nickname = firstNonBlank(nickname, profile.name());
+                handle = firstNonBlank(handle, profile.handle());
+                avatarUrl = firstNonBlank(avatarUrl, profile.avatarUrl());
+                profileId = profile.id();
+                if (subscriptionActive == null) {
+                    subscriptionActive = profile.subscriptionActive();
+                }
+            }
+            nickname = firstNonBlank(nickname, nativeData.account());
+            accountId = firstNonBlank(nativeData.accountId(), profileId);
+            storefront = firstNonBlank(storefront, nativeData.region());
+            if (subscriptionActive == null && nativeData.subscription() != null) {
+                subscriptionActive = nativeData.subscription().active();
+            }
+        }
+
+        boolean loggedIn = status.loggedIn()
+                || (nativeData.ready() && nativeData.profile() != null);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("configured", status.configured() || nativeData.ready());
+        data.put("loggedIn", loggedIn);
+        data.put("nickname", nickname.isBlank()
+                ? (loggedIn ? "Apple Music" : "未登录") : nickname);
+        data.put("avatarUrl", avatarUrl);
+        data.put("handle", handle);
+        data.put("userId", 0L);
+        data.put("accountId", accountId);
+        data.put("storefront", storefront);
+        if (subscriptionActive != null) {
+            data.put("subscriptionActive", subscriptionActive);
+        }
+        if (nativeData.subscription() != null) {
+            AppleNativeAuth.Subscription subscription = nativeData.subscription();
+            if (!subscription.state().isBlank()) {
+                data.put("subscriptionState", subscription.state());
+            }
+            if (!subscription.rawStatus().isBlank()) {
+                data.put("subscriptionRawStatus", subscription.rawStatus());
+            }
+            if (subscription.expiresAtMillis() != null) {
+                data.put("subscriptionExpiresAt", subscription.expiresAtMillis());
+            }
+            if (subscription.family()) {
+                data.put("subscriptionFamily", true);
+            }
+            if (!subscription.reason().isBlank()) {
+                data.put("subscriptionReason", subscription.reason());
+            }
+        }
+        data.put("nativeAvailable", nativeData.available());
+        data.put("nativeReady", nativeData.ready());
+        data.put("nativeLoginPending", nativeData.loginPending());
+        return data;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value.trim();
+            }
+        }
+        return "";
     }
 
     private static void appleNativeError(HttpServletResponse response,

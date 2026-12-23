@@ -13,6 +13,7 @@ NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Appl
 - 站内未命中时自动获取第三方曲目。
 - 支持 Apple Music、网易云音乐与 QQ 音乐下载源；Apple Music 优先级最高。
 - 支持 Apple ID + 双重认证（2FA）后台原生登录，自动保存和刷新 `media-user-token`，无需手动复制 Cookie。
+- Apple Music 账号卡片展示订阅状态、订阅到期时间、账号地区、账号标识与社交资料。
 - Apple Music 通过网页播放接口获取 256 kbps AAC，使用 Widevine 许可证与 FFmpeg 解密，并支持 TTML 逐字歌词、翻译和背景和声。
 - Apple Music 缺歌词时依次回退网易云、QQ 歌词；Apple Music 不可用时整首回退网易云 → QQ。
 - 支持扫码登录与登录凭据保存。
