@@ -138,7 +138,7 @@ class AppleMusicLyricsParserTest {
         String ttml = """
                 <tt><head><metadata><translations>
                   <translation xml:lang="zh-Hans">
-                    <text for="L1">对这个 世 界 如 果你有太多的 抱 怨</text>
+                    <text for="L1">对这个 世 界　如 果你有太多的 抱 怨</text>
                     <text for="L2">再来一遍</text>
                   </translation>
                 </translations></metadata></head>

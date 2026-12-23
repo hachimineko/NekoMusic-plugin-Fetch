@@ -34,11 +34,11 @@ public final class AppleMusicLyricsParser {
     private static final Pattern TAGS = Pattern.compile("(?s)<[^>]+>");
     private static final Pattern NUMERIC_ENTITY = Pattern.compile(
             "&#([xX][0-9a-fA-F]+|[0-9]+);");
-    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern CJK_CHAR = Pattern.compile(
             "[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF]");
     private static final Pattern CJK_SPACE = Pattern.compile(
-            "(?<=[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF])\\s+"
+            "(?<=[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF])[\\s\\p{Z}]+"
                     + "(?=[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF])");
 
     private AppleMusicLyricsParser() {
@@ -558,7 +558,7 @@ public final class AppleMusicLyricsParser {
         if (value == null || value.isBlank()) {
             return "";
         }
-        return WHITESPACE.matcher(value.replace('\u00A0', ' ')).replaceAll(" ").trim();
+        return WHITESPACE.matcher(value).replaceAll(" ").trim();
     }
 
     private static String normalizeCjkSpacing(String value) {
