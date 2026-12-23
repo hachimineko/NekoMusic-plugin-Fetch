@@ -76,6 +76,7 @@ public class QQMusicClient {
     private static final String DESKTOP_GUID = "1F70E520B2EAA7D25E11760783C53CA9";
     private static final String DESKTOP_WID = "7223299733393904640";
     private static final String SEARCH_UA = "QQMusic 14090508(android 12)";
+    private static final String ACCOUNT_UA = "QQMusic 14090008(android 14)";
     private static final String WEB_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/124.0.0.0 Safari/537.36";
@@ -301,8 +302,23 @@ public class QQMusicClient {
     public record QqPlayUrl(String url, String type, String level) {
     }
 
-    /** 当前登录账号资料。 */
-    public record AccountProfile(long userId, String nickname, String avatarUrl) {
+    /** 当前登录账号资料与权益摘要。 */
+    public record AccountProfile(
+            long userId,
+            String nickname,
+            String avatarUrl,
+            boolean vip,
+            boolean svip,
+            int vipLevel,
+            long vipExpireTime,
+            String vipExpireText,
+            long level,
+            long listenSongs,
+            long follows,
+            long followeds,
+            long playlistCount,
+            String signature,
+            String backgroundUrl) {
     }
 
     /** 下载进度回调：totalBytes 为 -1 表示上游未返回 Content-Length。 */
@@ -757,33 +773,463 @@ public class QQMusicClient {
         }
     }
 
-    /** 按当前 Cookie 拉取登录账号资料；未登录或失败返回 null。 */
+    /**
+     * 按当前 Cookie 拉取登录账号资料与权益摘要。
+     *
+     * <p>基础资料来自 {@code GetLoginUserInfo}，并尽量补充 QQ 音乐主页头、VIP 权益、
+     * 音乐基因签名与歌单数量。可选接口失败时保留已有字段，不阻塞登录状态判断。</p>
+     */
     public AccountProfile fetchAccountProfile() throws IOException {
         if (!isLoggedIn()) {
             return null;
         }
-        ObjectNode module = objectMapper.createObjectNode();
-        module.put("module", "music.UserInfo.userInfoServer");
-        module.put("method", "GetLoginUserInfo");
-        module.set("param", objectMapper.createObjectNode());
-        ObjectNode body = objectMapper.createObjectNode();
-        body.set("comm", moduleComm());
-        body.set("req_0", module);
-        JsonNode root = postJson(UPSTREAM, objectMapper.writeValueAsString(body),
-                Map.of("User-Agent", WEB_UA));
-        JsonNode info = root.path("req_0").path("data").path("info");
-        String nickname = info.path("nick").asText(info.path("nickname").asText("")).trim();
-        String avatar = info.path("logo").asText("").trim();
+        JsonNode accountRequest = cgiCall(
+                "music.UserInfo.userInfoServer", "GetLoginUserInfo",
+                objectMapper.createObjectNode());
+        if (!codeOk(accountRequest)) {
+            return null;
+        }
+        JsonNode info = accountRequest.path("data").path("info");
+        if (info.isMissingNode() || info.isEmpty()) {
+            info = accountRequest.path("data").path("userInfo");
+        }
+        JsonNode baseData = accountRequest.path("data");
+        String nickname = firstNonEmpty(fieldText(info, "nick", "nickname", "name"),
+                fieldText(baseData, "nick", "nickname"));
+        String avatar = firstNonEmpty(fieldText(info, "logo", "headurl", "avatar"),
+                fieldText(baseData, "logo", "headurl", "avatar"));
         if (nickname.isEmpty() && avatar.isEmpty()) {
             return null;
         }
-        long userId;
-        try {
-            userId = Long.parseLong(loggedInUin());
-        } catch (NumberFormatException e) {
-            userId = 0L;
+        String numericUin = firstNonEmpty(fieldText(info, "uin", "musicid", "str_musicid"),
+                loggedInUin());
+        long userId = parseLongValue(numericUin);
+        String encryptedUin = firstNonEmpty(
+                fieldText(info, "encrypt_uin", "encryptUin", "euin"), encryptedUin());
+
+        boolean vip = positive(info, "is_vip", "isVip", "vip");
+        boolean svip = positive(info, "is_svip", "isSvip", "svip");
+        int vipLevel = 0;
+        long vipExpireTime = 0;
+        String vipExpireText = "";
+        long level = firstPositiveInt(info, "music_level", "musicLevel", "level");
+        long listenSongs = firstNonNegative(
+                readCount(info.path("ListenNum"), -1),
+                readCount(info.path("listen_num"), -1));
+        long follows = -1;
+        long followeds = -1;
+        long playlistCount = -1;
+        String signature = "";
+        String backgroundUrl = "";
+
+        JsonNode homepage = fetchHomepageHeader(encryptedUin, numericUin);
+        if (homepage != null) {
+            JsonNode homepageInfo = homepage.path("Info");
+            JsonNode baseInfo = homepageInfo.path("BaseInfo");
+            nickname = firstNonEmpty(fieldText(baseInfo, "Name", "name"),
+                    fieldText(homepageInfo, "Name", "name"), nickname);
+            avatar = firstNonEmpty(
+                    fieldText(baseInfo, "BigAvatar", "Avatar", "AvatarUrl", "avatar"), avatar);
+            backgroundUrl = firstNonEmpty(
+                    fieldText(baseInfo, "BackgroundImage", "background", "Background"),
+                    backgroundUrl);
+            encryptedUin = firstNonEmpty(
+                    fieldText(baseInfo, "EncryptedUin", "encrypt_uin", "euin"), encryptedUin);
+            follows = firstNonNegative(
+                    readCount(homepageInfo.path("FollowNum"), -1),
+                    readCount(homepageInfo.path("FollowCount"), -1));
+            followeds = firstNonNegative(
+                    readCount(homepageInfo.path("FansNum"), -1),
+                    readCount(homepageInfo.path("FansCount"), -1));
+            playlistCount = firstNonNegative(
+                    readCount(homepageInfo.path("DissNum"), -1),
+                    readCount(homepageInfo.path("PlaylistCount"), -1),
+                    readCount(baseInfo.path("DissNum"), -1));
+            listenSongs = firstNonNegative(
+                    listenSongs,
+                    readCount(homepageInfo.path("ListenNum"), -1),
+                    readCount(homepageInfo.path("ListenSongNum"), -1),
+                    readCount(baseInfo.path("ListenNum"), -1));
+            signature = firstNonEmpty(
+                    fieldText(baseInfo, "Signature", "signature"),
+                    fieldText(homepageInfo, "Signature", "signature"), signature);
+            JsonNode headerVip = homepageInfo.path("VipInfo");
+            if (headerVip.isObject() && !headerVip.isEmpty()) {
+                vip = vip || positive(headerVip, "IsVip", "isVip", "VipType", "vipType");
+            }
         }
-        return new AccountProfile(userId, nickname, normalizeCover(avatar));
+
+        JsonNode vipData = fetchVipInfo();
+        if (vipData != null) {
+            JsonNode identity = vipData.path("identity");
+            boolean hugeVip = positive(identity, "HugeVip", "huge_vip");
+            boolean isSvip = hugeVip || positive(vipData, "svip");
+            boolean isVip = isSvip
+                    || positive(identity, "vip", "ExpVip", "exp_vip", "yearflag",
+                    "HugeYearFlag", "GroupVipFlag", "group_vip_flag",
+                    "CPLoverFlag", "cp_lover_flag")
+                    || positive(vipData, "star", "ystar");
+            svip = svip || isSvip;
+            vip = vip || isVip;
+            vipLevel = firstPositiveInt(identity, "level");
+            level = Math.max(level, firstPositiveInt(
+                    vipData.path("userinfo"), "music_level", "musicLevel"));
+            String expireRaw = firstNonEmpty(
+                    fieldText(identity, "HugeVipEnd", "huge_vip_end", "overdate"),
+                    fieldText(vipData.path("userinfo"), "expire"));
+            if (!expireRaw.isBlank()) {
+                long parsed = parseTimeMillis(expireRaw);
+                if (parsed > 0) {
+                    vipExpireTime = parsed;
+                } else {
+                    vipExpireText = expireRaw;
+                }
+            }
+        }
+
+        JsonNode report = fetchProfileReport(encryptedUin, numericUin);
+        if (report != null) {
+            JsonNode card = report.path("UserInfoCard");
+            if (card.isObject() && !card.isEmpty()) {
+                nickname = firstNonEmpty(
+                        nickname, fieldText(card, "NickName", "nickname", "name"));
+                avatar = firstNonEmpty(avatar, fieldText(card, "HeadUrl", "Avatar", "avatar"));
+                signature = firstNonEmpty(
+                        signature, fieldText(card, "Signature", "signature"));
+            }
+            JsonNode reportCard = report.path("UserInfoCard");
+            listenSongs = firstNonNegative(
+                    listenSongs,
+                    readCount(reportCard.path("ListenNum"), -1),
+                    readCount(report.path("ListeningReport").path("ListenNum"), -1),
+                    readCount(report.path("ListeningReport").path("ListenCount"), -1));
+        }
+
+        if (playlistCount < 0) {
+            playlistCount = fetchPlaylistCount(numericUin);
+        }
+        if (follows < 0) {
+            follows = fetchRelationTotal(true, encryptedUin, numericUin);
+        }
+        if (followeds < 0) {
+            followeds = fetchRelationTotal(false, encryptedUin, numericUin);
+        }
+        if (avatar.isBlank() && userId > 0) {
+            avatar = "https://q.qlogo.cn/headimg_dl?dst_uin=" + userId + "&spec=100";
+        }
+
+        return new AccountProfile(
+                userId,
+                nickname,
+                normalizeCover(avatar),
+                vip,
+                svip,
+                vipLevel,
+                vipExpireTime,
+                vipExpireText,
+                level,
+                listenSongs,
+                follows,
+                followeds,
+                playlistCount,
+                signature,
+                normalizeCover(backgroundUrl));
+    }
+
+    protected JsonNode cgiCall(String module, String method, ObjectNode param) throws IOException {
+        ObjectNode moduleNode = objectMapper.createObjectNode();
+        moduleNode.put("module", module);
+        moduleNode.put("method", method);
+        moduleNode.set("param", param == null ? objectMapper.createObjectNode() : param);
+        ObjectNode body = objectMapper.createObjectNode();
+        body.set("comm", moduleComm());
+        body.set("req_0", moduleNode);
+        JsonNode root = postJson(UPSTREAM, objectMapper.writeValueAsString(body),
+                Map.of("User-Agent", ACCOUNT_UA, "Referer", "https://y.qq.com/"));
+        return root.path("req_0");
+    }
+
+    private JsonNode fetchHomepageHeader(String encryptedUin, String numericUin) {
+        List<String> candidates = profileTargets(encryptedUin, numericUin);
+        for (int tabDetail : new int[]{1, 0}) {
+            for (String candidate : candidates) {
+                try {
+                    ObjectNode param = objectMapper.createObjectNode();
+                    param.put("uin", candidate);
+                    param.put("IsQueryTabDetail", tabDetail);
+                    JsonNode request = cgiCall(
+                            "music.UnifiedHomepage.UnifiedHomepageSrv",
+                            "GetHomepageHeader", param);
+                    if (codeOk(request) && request.path("data").path("Info").isObject()) {
+                        return request.path("data");
+                    }
+                } catch (IOException e) {
+                    logger.debug("QQ 音乐主页头查询失败 uin={}: {}", candidate, e.getMessage());
+                }
+            }
+        }
+        return null;
+    }
+
+    private JsonNode fetchVipInfo() {
+        try {
+            JsonNode request = cgiCall("VipLogin.VipLoginInter", "vip_login_base",
+                    objectMapper.createObjectNode());
+            if (!codeOk(request)) {
+                return null;
+            }
+            JsonNode data = request.path("data");
+            return data.isObject() && !data.isEmpty() ? data : null;
+        } catch (IOException e) {
+            logger.debug("QQ 音乐 VIP 查询失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private JsonNode fetchProfileReport(String encryptedUin, String numericUin) {
+        for (String candidate : profileTargets(encryptedUin, numericUin)) {
+            try {
+                ObjectNode param = objectMapper.createObjectNode();
+                param.put("VisitAccount", candidate);
+                JsonNode request = cgiCall(
+                        "music.recommend.UserProfileSettingSvr", "GetProfileReport", param);
+                if (codeOk(request) && request.path("data").path("UserInfoCard").isObject()) {
+                    return request.path("data");
+                }
+            } catch (IOException e) {
+                logger.debug("QQ 音乐账号签名查询失败 uin={}: {}", candidate, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    private long fetchPlaylistCount(String numericUin) {
+        long uin = parseLongValue(numericUin);
+        if (uin <= 0) {
+            return -1;
+        }
+        try {
+            ObjectNode param = objectMapper.createObjectNode();
+            param.put("uin", numericUin);
+            JsonNode request = cgiCall(
+                    "music.musicasset.PlaylistBaseRead", "GetPlaylistByUin", param);
+            if (codeOk(request)) {
+                JsonNode data = request.path("data");
+                long total = firstNonNegative(
+                        readCount(data.path("total"), -1),
+                        readCount(data.path("Total"), -1));
+                if (total >= 0) {
+                    return total;
+                }
+                for (String key : List.of("v_playlist", "playlist", "list")) {
+                    if (data.path(key).isArray()) {
+                        return data.path(key).size();
+                    }
+                }
+            }
+        } catch (IOException e) {
+            logger.debug("QQ 音乐歌单数查询失败 uin={}: {}", numericUin, e.getMessage());
+        }
+        try {
+            ObjectNode param = objectMapper.createObjectNode();
+            param.put("uin", numericUin);
+            param.put("page", 1);
+            param.put("num", 1);
+            param.put("sort", 5);
+            param.put("onlyPlayList", true);
+            JsonNode request = cgiCall(
+                    "music.songlist.UserSonglistService", "GetUserSonglist", param);
+            if (codeOk(request)) {
+                JsonNode data = request.path("data");
+                return firstNonNegative(
+                        readCount(data.path("total"), -1),
+                        readCount(data.path("totalnum"), -1),
+                        readCount(data.path("total_num"), -1),
+                        readCount(data.path("Total"), -1));
+            }
+        } catch (IOException e) {
+            logger.debug("QQ 音乐旧歌单数查询失败 uin={}: {}", numericUin, e.getMessage());
+        }
+        return -1;
+    }
+
+    private long fetchRelationTotal(boolean follows, String encryptedUin, String numericUin) {
+        List<String> candidates = profileTargets(encryptedUin, numericUin);
+        String modernMethod = follows ? "GetFollowUserList" : "GetFansList";
+        for (String candidate : candidates) {
+            try {
+                ObjectNode param = objectMapper.createObjectNode();
+                param.put("HostUin", candidate);
+                param.put("From", 0);
+                param.put("Size", 1);
+                JsonNode request = cgiCall(
+                        "music.concern.RelationList", modernMethod, param);
+                if (codeOk(request)) {
+                    long total = readCount(request.path("data").path("Total"), -1);
+                    if (total >= 0) {
+                        return total;
+                    }
+                }
+            } catch (IOException e) {
+                logger.debug("QQ 音乐关系数查询失败 method={} target={}: {}",
+                        modernMethod, candidate, e.getMessage());
+            }
+        }
+        if (!numericUin.isBlank() && parseLongValue(numericUin) > 0) {
+            try {
+                ObjectNode param = objectMapper.createObjectNode();
+                param.put("HostUin", numericUin);
+                param.put("PageNum", 1);
+                param.put("Num", 1);
+                param.put("From", 0);
+                param.put("NeedTotal", 1);
+                param.put("Order", 0);
+                JsonNode request = cgiCall(
+                        follows ? "music.userrelation.follow.UserFollowList"
+                                : "music.userrelation.fans.UserFansList",
+                        follows ? "GetUserFollowList" : "GetUserFansList",
+                        param);
+                if (codeOk(request)) {
+                    return firstNonNegative(
+                            readCount(request.path("data").path("total"), -1),
+                            readCount(request.path("data").path("Total"), -1));
+                }
+            } catch (IOException e) {
+                logger.debug("QQ 音乐旧关系数查询失败 follows={} uin={}: {}",
+                        follows, numericUin, e.getMessage());
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> profileTargets(String encryptedUin, String numericUin) {
+        List<String> candidates = new ArrayList<>();
+        for (String value : List.of(
+                encryptedUin == null ? "" : encryptedUin.trim(),
+                numericUin == null ? "" : numericUin.trim())) {
+            if (!value.isBlank() && !"0".equals(value) && !candidates.contains(value)) {
+                candidates.add(value);
+            }
+        }
+        return candidates;
+    }
+
+    private static boolean codeOk(JsonNode request) {
+        if (request == null || request.isMissingNode()) {
+            return false;
+        }
+        if (request.path("code").asInt(0) != 0) {
+            return false;
+        }
+        JsonNode data = request.path("data");
+        return !data.isObject() || !data.has("code") || data.path("code").asInt(0) == 0;
+    }
+
+    private static String fieldText(JsonNode node, String... fields) {
+        if (node == null || node.isMissingNode()) {
+            return "";
+        }
+        for (String field : fields) {
+            JsonNode value = node.path(field);
+            if (!value.isTextual() && !value.isNumber()) {
+                continue;
+            }
+            String text = value.asText("").trim();
+            if (!text.isEmpty() && !"null".equalsIgnoreCase(text)) {
+                return text;
+            }
+        }
+        return "";
+    }
+
+    private static boolean positive(JsonNode node, String... fields) {
+        if (node == null || node.isMissingNode()) {
+            return false;
+        }
+        for (String field : fields) {
+            JsonNode value = node.path(field);
+            if ((value.isNumber() || value.isTextual()) && value.asLong(0) > 0) {
+                return true;
+            }
+            if (value.isBoolean() && value.asBoolean(false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int firstPositiveInt(JsonNode node, String... fields) {
+        if (node == null || node.isMissingNode()) {
+            return 0;
+        }
+        for (String field : fields) {
+            int value = node.path(field).asInt(0);
+            if (value > 0) {
+                return value;
+            }
+        }
+        return 0;
+    }
+
+    private static long readCount(JsonNode node, long fallback) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return fallback;
+        }
+        if (node.isNumber()) {
+            return node.asLong(fallback);
+        }
+        if (node.isTextual()) {
+            try {
+                return Long.parseLong(node.asText("").trim());
+            } catch (NumberFormatException e) {
+                return fallback;
+            }
+        }
+        if (node.isObject()) {
+            for (String key : List.of("Num", "num", "Count", "count", "Value", "value")) {
+                if (node.has(key)) {
+                    return readCount(node.path(key), fallback);
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static long firstNonNegative(long... values) {
+        for (long value : values) {
+            if (value >= 0) {
+                return value;
+            }
+        }
+        return -1;
+    }
+
+    private static long parseLongValue(String value) {
+        if (value == null || value.isBlank()) {
+            return 0;
+        }
+        String normalized = value.trim();
+        if (normalized.startsWith("o") || normalized.startsWith("O")) {
+            normalized = normalized.substring(1);
+        }
+        try {
+            return Long.parseLong(normalized);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static long parseTimeMillis(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (!value.matches("\\d{10,13}")) {
+            return 0;
+        }
+        try {
+            long parsed = Long.parseLong(value);
+            return parsed > 0 && parsed < 10_000_000_000L ? parsed * 1000 : parsed;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** 下载 QQ 音乐直链到本地文件（只放行官方 CDN 域名）。 */
@@ -976,6 +1422,16 @@ public class QQMusicClient {
             raw = raw.substring(1);
         }
         return raw.isEmpty() ? "0" : raw;
+    }
+
+    /** 登录 Cookie 中的加密账号标识，部分主页/资料接口需要它。 */
+    private String encryptedUin() {
+        Map<String, String> cookies = cookieMap();
+        return firstNonEmpty(
+                cookies.get("euin"),
+                cookies.get("encrypt_uin"),
+                cookies.get("encryptUin"),
+                cookies.get("qmusic_euin"));
     }
 
     private String musicKey() {

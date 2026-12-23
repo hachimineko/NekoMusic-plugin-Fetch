@@ -1,6 +1,7 @@
 const API_BASE = '/api/plugin/fetch'
 const token = localStorage.getItem('userToken') || ''
 let neteaseAccount = null
+let qqAccount = null
 let appleNativeAvailable = true
 let appleLoginId = ''
 
@@ -136,10 +137,53 @@ function applyNeteaseAccountDetails(data) {
       || (!hasVip && accountLevel <= 0 && summary.length === 0 && !profileSignature)
 }
 
+function applyQqAccountDetails(data) {
+  const loggedIn = !!data?.loggedIn
+  const dataBox = $('qq-account-data')
+  const vip = $('qq-vip')
+  const vipLevel = $('qq-vip-level')
+  const level = $('qq-level')
+  const stats = $('qq-stats')
+  const signature = $('qq-signature')
+
+  const hasVip = loggedIn && !!data?.vip
+  vip.hidden = !hasVip
+  if (hasVip) vip.textContent = data.svip ? 'SVIP' : 'VIP'
+
+  const accountVipLevel = Number(data?.vipLevel || 0)
+  vipLevel.hidden = !loggedIn || accountVipLevel <= 0
+  vipLevel.textContent = `会员 Lv.${accountVipLevel}`
+
+  const musicLevel = Number(data?.level || 0)
+  level.hidden = !loggedIn || musicLevel <= 0
+  level.textContent = `音乐 Lv.${musicLevel}`
+
+  const summary = []
+  if (loggedIn && data?.listenSongs !== undefined) summary.push(`听歌 ${formatCount(data.listenSongs)}`)
+  if (loggedIn && data?.follows !== undefined) summary.push(`关注 ${formatCount(data.follows)}`)
+  if (loggedIn && data?.followeds !== undefined) summary.push(`粉丝 ${formatCount(data.followeds)}`)
+  if (loggedIn && data?.playlistCount !== undefined) summary.push(`歌单 ${formatCount(data.playlistCount)}`)
+  const vipExpiry = loggedIn && hasVip
+    ? (String(data?.vipExpireText || '').trim() || formatAccountDate(data?.vipExpireTime))
+    : ''
+  if (vipExpiry) summary.push(`权益到期 ${vipExpiry}`)
+  stats.textContent = summary.join(' · ')
+  stats.hidden = summary.length === 0
+
+  const profileSignature = loggedIn ? String(data?.signature || '').trim() : ''
+  signature.textContent = profileSignature
+  signature.hidden = !profileSignature
+  dataBox.hidden = !loggedIn
+    || (!hasVip && accountVipLevel <= 0 && musicLevel <= 0 && summary.length === 0 && !profileSignature)
+}
+
 function applyAccount(prefix, data) {
   if (prefix === 'netease') {
     neteaseAccount = data || null
     applyNeteaseAccountDetails(neteaseAccount)
+  } else if (prefix === 'qq') {
+    qqAccount = data || null
+    applyQqAccountDetails(qqAccount)
   }
   const configured = !!data?.configured
   const loggedIn = !!data?.loggedIn

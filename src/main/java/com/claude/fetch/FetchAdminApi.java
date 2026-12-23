@@ -457,6 +457,28 @@ public final class FetchAdminApi {
             data.put("nickname", item.nickname());
             data.put("avatarUrl", item.avatarUrl());
             data.put("userId", item.userId());
+            data.put("vip", item.vip());
+            data.put("svip", item.svip());
+            data.put("vipLevel", item.vipLevel());
+            data.put("vipExpireTime", item.vipExpireTime());
+            if (!item.vipExpireText().isBlank()) {
+                data.put("vipExpireText", item.vipExpireText());
+            }
+            data.put("level", item.level());
+            if (item.listenSongs() >= 0) {
+                data.put("listenSongs", item.listenSongs());
+            }
+            if (item.follows() >= 0) {
+                data.put("follows", item.follows());
+            }
+            if (item.followeds() >= 0) {
+                data.put("followeds", item.followeds());
+            }
+            if (item.playlistCount() >= 0) {
+                data.put("playlistCount", item.playlistCount());
+            }
+            data.put("signature", item.signature());
+            data.put("backgroundUrl", item.backgroundUrl());
         } else {
             data.put("nickname", "");
             data.put("avatarUrl", "");

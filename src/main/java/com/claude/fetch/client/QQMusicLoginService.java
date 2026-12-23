@@ -259,11 +259,16 @@ public class QQMusicLoginService {
         if (musicId.isEmpty() || musickey.isEmpty()) {
             throw new IOException("QQ 登录响应缺少有效凭据");
         }
+        String encryptUin = firstNonEmpty(text(loginData, "encryptUin"),
+                text(loginData, "encrypt_uin"));
         String cookie = "uin=" + musicId
                 + "; qm_str_musicid=" + musicId
                 + "; qm_keyst=" + musickey
                 + "; qqmusic_key=" + musickey
                 + "; tmeLoginType=2";
+        if (!encryptUin.isEmpty()) {
+            cookie += "; euin=" + encryptUin + "; encrypt_uin=" + encryptUin;
+        }
         String nickname = text(loginData, "nick");
         if (nickname.isEmpty()) {
             nickname = text(loginData, "nickname");
