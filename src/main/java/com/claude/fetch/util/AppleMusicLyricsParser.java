@@ -72,38 +72,43 @@ public final class AppleMusicLyricsParser {
             RichLyrics.Line mergedOriginal = original.main() == null
                     ? null : mergeBackgrounds(original.main(), original.backgrounds());
             RichLyrics.Line selected = null;
+            RichLyrics.Line translatedLine = null;
+            String translatedText = "";
 
             if (preferSimplifiedChinese && rawTranslation != null
-                    && !rawTranslation.isBlank() && original.main() != null) {
+                    && !rawTranslation.isBlank()) {
                 ParsedParagraph translated =
                         parseParagraph(rawTranslation, lineStart, lineEnd, null);
                 if (translated.main() != null) {
-                    RichLyrics.Line translatedLine =
+                    translatedLine =
                             mergeBackgrounds(translated.main(), translated.backgrounds());
-                    String translatedText = normalizeCjkSpacing(translatedLine.text());
-                    if (CJK_CHAR.matcher(translatedText).find()) {
-                        String originalText = normalizeCjkSpacing(mergedOriginal.text());
-                        String translationOut = originalText.isBlank()
-                                || originalText.equals(translatedText)
-                                || isChineseOnly(originalText)
-                                ? null : originalText;
+                    translatedText = normalizeCjkSpacing(translatedLine.text());
+                }
+            }
+
+            if (mergedOriginal != null) {
+                String originalText = normalizeCjkSpacing(mergedOriginal.text());
+                if (preferSimplifiedChinese && translatedLine != null
+                        && CJK_CHAR.matcher(translatedText).find()) {
+                    if (isChineseOnly(originalText)) {
                         selected = new RichLyrics.Line(
                                 translatedLine.startMs(),
                                 translatedLine.endMs(),
                                 translatedText,
-                                translationOut,
+                                null,
                                 translatedLine.romanization(),
                                 false,
                                 translatedLine.words());
+                    } else {
+                        selected = withTranslation(mergedOriginal, translatedText);
                     }
+                } else {
+                    selected = withTranslation(
+                            mergedOriginal,
+                            rawTranslation == null ? null : plainTranslation(rawTranslation));
                 }
             }
 
-            if (selected == null && mergedOriginal != null) {
-                selected = withTranslation(
-                        mergedOriginal,
-                        rawTranslation == null ? null : plainTranslation(rawTranslation));
-            }
             if (selected != null) {
                 lines.add(selected);
             }
@@ -183,7 +188,7 @@ public final class AppleMusicLyricsParser {
 
     private static RichLyrics.Line withTranslation(
             RichLyrics.Line line, String translation) {
-        String value = normalizeText(translation);
+        String value = normalizeCjkSpacing(translation);
         if (value.isBlank() || value.equals(line.text())) {
             return line;
         }

@@ -32,7 +32,7 @@ class AppleMusicLyricsParserTest {
         assertEquals(1500, main.startMs());
         assertEquals(3000, main.endMs());
         assertEquals("Hello world (yeah)", main.text());
-        assertEquals("你好 世界", main.translation());
+        assertEquals("你好世界", main.translation());
         assertFalse(main.background());
         assertTrue(main.words().isEmpty());
 
@@ -134,7 +134,7 @@ class AppleMusicLyricsParserTest {
     }
 
     @Test
-    void promotesSimplifiedChineseTranslationAsMainLyrics() {
+    void localizesChineseMainAndKeepsOriginalForNonChinese() {
         String ttml = """
                 <tt><head><metadata><translations>
                   <translation xml:lang="zh-Hans">
@@ -154,8 +154,8 @@ class AppleMusicLyricsParserTest {
         assertEquals("对这个世界如果你有太多的抱怨", document.lines().get(0).text());
         assertNull(document.lines().get(0).translation());
         assertTrue(document.lines().get(0).words().isEmpty());
-        assertEquals("再来一遍", document.lines().get(1).text());
-        assertEquals("One more time", document.lines().get(1).translation());
-        assertTrue(document.lines().get(1).words().isEmpty());
+        assertEquals("One more time", document.lines().get(1).text());
+        assertEquals("再来一遍", document.lines().get(1).translation());
+        assertEquals(1, document.lines().get(1).words().size());
     }
 }
