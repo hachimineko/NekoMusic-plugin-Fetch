@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 public final class AppleNativeAuth implements AutoCloseable {
 
     private static final Logger logger = LoggerFactory.getLogger(AppleNativeAuth.class);
-    private static final String HELPER_REVISION = "amcore-1.7.1-2";
+    private static final String HELPER_REVISION = "amcore-1.7.1-3";
     private static final String LINUX_AMD64_RESOURCE = "/apple/bin/amlogin-linux-amd64";
     private static final long TOKEN_CACHE_MILLIS = 30_000L;
 
@@ -228,6 +228,34 @@ public final class AppleNativeAuth implements AutoCloseable {
         if (isPlatformSupported()) {
             rpc("logout", null);
         }
+    }
+
+    public DownloadedTrack downloadTrack(String adamId, Path outputPath, List<String> qualities)
+            throws IOException {
+        ObjectNode params = mapper.createObjectNode();
+        params.put("adamId", adamId == null ? "" : adamId.trim());
+        params.put("output", outputPath == null ? "" : outputPath.toAbsolutePath().toString());
+        var qualityArray = params.putArray("qualities");
+        if (qualities != null) {
+            for (String quality : qualities) {
+                if (quality != null && !quality.isBlank()) {
+                    qualityArray.add(quality.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        JsonNode result = rpc("download", params);
+        return new DownloadedTrack(
+                result.path("path").asText(""),
+                result.path("bytes").asLong(0),
+                result.path("title").asText(""),
+                result.path("requestedQuality").asText(""),
+                result.path("actualQuality").asText(""),
+                result.path("codec").asText(""),
+                result.path("sampleRate").asInt(0),
+                result.path("bitDepth").asInt(0),
+                result.path("bitRate").asInt(0),
+                result.path("accountId").asText(""),
+                result.path("region").asText(""));
     }
 
     @Override
@@ -499,6 +527,12 @@ public final class AppleNativeAuth implements AutoCloseable {
 
     public record TokenInfo(String token, String region, String account,
                             String accountId, long nextRefreshEpochSeconds) {
+    }
+
+    public record DownloadedTrack(String path, long bytes, String title,
+                                  String requestedQuality, String actualQuality,
+                                  String codec, int sampleRate, int bitDepth, int bitRate,
+                                  String accountId, String region) {
     }
 
     private record CachedToken(String token, long expiresAtMillis) {

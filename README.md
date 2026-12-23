@@ -14,7 +14,8 @@ NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Appl
 - 支持 Apple Music、网易云音乐与 QQ 音乐下载源；Apple Music 优先级最高。
 - 支持 Apple ID + 双重认证（2FA）后台原生登录，自动保存和刷新 `media-user-token`，无需手动复制 Cookie。
 - Apple Music 账号卡片展示订阅状态、订阅到期时间、账号地区、账号标识与社交资料。
-- Apple Music 通过网页播放接口获取 256 kbps AAC，使用 Widevine 许可证与 FFmpeg 解密，并支持 TTML 逐字歌词、翻译和背景和声。
+- Apple Music 原生登录后优先获取 Hi-Res 无损 / 无损 ALAC，不可用时回退网页播放 256 kbps AAC（Widevine + FFmpeg 解密）。
+- Apple Music 歌词优先使用简体中文翻译作为主歌词，并保留原文为译文；支持 TTML 逐字歌词和背景和声。
 - Apple Music 缺歌词时依次回退网易云、QQ 歌词；Apple Music 不可用时整首回退网易云 → QQ。
 - 支持扫码登录与登录凭据保存。
 - QQ 音乐账号卡片展示 VIP/SVIP、会员等级、音乐等级、关注/粉丝、歌单数与个性签名。
@@ -93,18 +94,20 @@ mvn -B test
 
 ## Apple Music 说明
 
-Apple Music 完整音频使用 Apple Music 网页播放链路（`webPlayback` → `28:ctrp256` HLS → Widevine 许可证），
-再由本机 `FFmpeg` 解密为普通 M4A 入库。需要：
+Apple Music 原生会话会优先通过 `amcore-hiro-go` 获取 **Hi-Res 无损（最高 24-bit/192kHz）→ 无损 ALAC**；
+没有可用无损档位时，回退 Apple Music 网页播放的 256 kbps AAC（`webPlayback` → `28:ctrp256` HLS
+→ Widevine 许可证），再由本机 `FFmpeg` 解密为普通 M4A 入库。需要：
 
 - 有效的 Apple Music 订阅；
 - 在插件「账号与下载 → Apple Music」点击 **Apple ID 登录**，输入 Apple ID、密码和双重认证验证码；
-- 运行环境可执行 `ffmpeg`（或通过 `FFMPEG_PATH` 指定路径）。
+- 若需要 AAC 回退或使用手动令牌，运行环境需可执行 `ffmpeg`（或通过 `FFMPEG_PATH` 指定路径）。
 
 Linux x64 后端已内置 `amlogin` 登录助手，登录会话由 `amcore-hiro-go` 保存在插件数据目录，
 密码和验证码不落盘、不写入日志。若部署在不支持原生登录的平台，仍可通过「改用手动令牌」粘贴
 `media-user-token` 作为兼容入口。
 
 Apple Music 搜索、歌词和音频全部走 Apple 官方域名；歌词接口返回的 TTML 会转换成宿主的 `neko-v1` 富歌词格式。
+系统存在简体中文翻译时，会优先把简体中文作为主歌词，并保留原文作为译文。
 
 ## 目录结构
 

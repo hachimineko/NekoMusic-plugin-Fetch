@@ -13,6 +13,7 @@ import (
 	"time"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/download"
 )
 
 type config struct {
@@ -197,6 +198,24 @@ func (h *helper) handle(req request) (any, *rpcError, bool) {
 			return nil, mapError(err), false
 		}
 		return tokenResult(tok, ""), nil, false
+	case "download":
+		var p struct {
+			AdamID    string   `json:"adamId"`
+			Output    string   `json:"output"`
+			Qualities []string `json:"qualities"`
+		}
+		if err := decode(req.Params, &p); err != nil {
+			return nil, err, false
+		}
+		adamID := strings.TrimSpace(p.AdamID)
+		output := strings.TrimSpace(p.Output)
+		if adamID == "" || output == "" {
+			return nil, &rpcError{Code: "bad_request", Message: "缺少歌曲 ID 或输出路径"}, false
+		}
+		if len(p.Qualities) == 0 {
+			p.Qualities = []string{"hires", "lossless"}
+		}
+		return h.downloadTrack(adamID, output, p.Qualities)
 	case "logout":
 		h.logout()
 		return map[string]any{"ok": true}, nil, false
@@ -229,6 +248,52 @@ func (h *helper) finishLogin(ctx context.Context, username string, res amcore.Lo
 	h.pendingAccount = ""
 	h.mu.Unlock()
 	return tokenResult(tok, username), nil, false
+}
+
+func (h *helper) downloadTrack(adamID, output string, qualities []string) (any, *rpcError, bool) {
+	client, info, err := h.mgr.Account("")
+	if err != nil {
+		return nil, mapError(err), false
+	}
+	if info.ID == "" {
+		return nil, &rpcError{Code: "no_account", Message: "尚未登录 Apple ID"}, false
+	}
+	var lastErr error
+	for _, rawQuality := range qualities {
+		quality := strings.ToLower(strings.TrimSpace(rawQuality))
+		if quality == "" || quality == "high" || quality == "aac" || quality == "efficient" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+		result, downloadErr := download.Native(ctx, client, adamID, quality, download.File{
+			Path:      output,
+			Overwrite: true,
+		})
+		cancel()
+		if downloadErr != nil {
+			lastErr = downloadErr
+			continue
+		}
+		selection := result.Selection
+		return map[string]any{
+			"path":             result.Path,
+			"bytes":            result.Bytes,
+			"title":            result.Title,
+			"requestedQuality": selection.RequestedQuality,
+			"actualQuality":    selection.ActualQuality,
+			"codec":            selection.Codec,
+			"sampleRate":       selection.SampleRate,
+			"bitDepth":         selection.BitDepth,
+			"bitRate":          selection.BitRate,
+			"accountId":        info.ID,
+			"region":           strings.ToLower(strings.TrimSpace(info.Region)),
+		}, nil, false
+	}
+	message := "Apple Music 无损音质不可用"
+	if lastErr != nil {
+		message = lastErr.Error()
+	}
+	return nil, &rpcError{Code: "quality_unavailable", Message: message}, false
 }
 
 func (h *helper) status() map[string]any {

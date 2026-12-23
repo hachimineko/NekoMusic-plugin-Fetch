@@ -35,6 +35,11 @@ public final class AppleMusicLyricsParser {
     private static final Pattern NUMERIC_ENTITY = Pattern.compile(
             "&#([xX][0-9a-fA-F]+|[0-9]+);");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern CJK_CHAR = Pattern.compile(
+            "[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF]");
+    private static final Pattern CJK_SPACE = Pattern.compile(
+            "(?<=[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF])\\s+"
+                    + "(?=[\\u3400-\\u9FFF\\uF900-\\uFAFF\\u3040-\\u30FF])");
 
     private AppleMusicLyricsParser() {
     }
@@ -44,6 +49,11 @@ public final class AppleMusicLyricsParser {
     }
 
     public static RichLyrics.Document parse(String ttml, String preferredLanguage) {
+        return parse(ttml, preferredLanguage, false);
+    }
+
+    public static RichLyrics.Document parse(
+            String ttml, String preferredLanguage, boolean preferSimplifiedChinese) {
         if (ttml == null || ttml.isBlank()) {
             return empty();
         }
@@ -64,7 +74,40 @@ public final class AppleMusicLyricsParser {
             }
             lines.addAll(parsed.backgrounds());
         }
-        return lines.isEmpty() ? empty() : RichLyrics.document(lines);
+        if (lines.isEmpty()) {
+            return empty();
+        }
+        RichLyrics.Document document = RichLyrics.document(lines);
+        return preferSimplifiedChinese ? preferSimplifiedChinese(document) : document;
+    }
+
+    private static RichLyrics.Document preferSimplifiedChinese(RichLyrics.Document document) {
+        List<RichLyrics.Line> converted = new ArrayList<>(document.lines().size());
+        for (RichLyrics.Line line : document.lines()) {
+            if (line.background()) {
+                converted.add(line);
+                continue;
+            }
+            String translated = normalizeCjkSpacing(line.translation());
+            if (!CJK_CHAR.matcher(translated).find()) {
+                converted.add(line);
+                continue;
+            }
+            String original = normalizeCjkSpacing(line.text());
+            String translation = original.isBlank() || original.equals(translated)
+                    ? null : original;
+            List<RichLyrics.Word> words = original.equals(translated)
+                    ? line.words() : List.of();
+            converted.add(new RichLyrics.Line(
+                    line.startMs(),
+                    line.endMs(),
+                    translated,
+                    translation,
+                    line.romanization(),
+                    false,
+                    words));
+        }
+        return new RichLyrics.Document(document.version(), converted);
     }
 
     private static ParsedParagraph parseParagraph(
@@ -395,6 +438,11 @@ public final class AppleMusicLyricsParser {
             return "";
         }
         return WHITESPACE.matcher(value.replace('\u00A0', ' ')).replaceAll(" ").trim();
+    }
+
+    private static String normalizeCjkSpacing(String value) {
+        String normalized = normalizeText(value);
+        return normalized.isBlank() ? "" : CJK_SPACE.matcher(normalized).replaceAll("");
     }
 
     private static String blankToNull(String value) {

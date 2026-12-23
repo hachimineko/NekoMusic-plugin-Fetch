@@ -29,6 +29,7 @@ GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 {"id":3,"method":"login_verify","params":{"loginId":"...","code":"123456"}}
 {"id":4,"method":"token","params":{"refresh":false}}
 {"id":5,"method":"logout"}
+{"id":6,"method":"download","params":{"adamId":"1783644604","output":"/tmp/song.m4a","qualities":["hires","lossless"]}}
 ```
 
 日志输出到 stderr，响应输出到 stdout。

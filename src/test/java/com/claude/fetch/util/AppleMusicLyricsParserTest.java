@@ -78,4 +78,30 @@ class AppleMusicLyricsParserTest {
                 "<tt><body><p begin=\"0\" end=\"1\">  </p></body></tt>");
         assertTrue(document.isEmpty());
     }
+
+    @Test
+    void promotesSimplifiedChineseTranslationAsMainLyrics() {
+        String ttml = """
+                <tt><head><metadata><translations>
+                  <translation xml:lang="zh-Hans">
+                    <text for="L1">对这个 世 界 如 果你有太多的 抱 怨</text>
+                    <text for="L2">再来一遍</text>
+                  </translation>
+                </translations></metadata></head>
+                <body>
+                  <p begin="1" end="2" itunes:key="L1"><span begin="1" end="2">對這個世界 如果你有太多的抱怨</span></p>
+                  <p begin="3" end="4" itunes:key="L2"><span begin="3" end="4">One more time</span></p>
+                </body></tt>
+                """;
+
+        RichLyrics.Document document =
+                AppleMusicLyricsParser.parse(ttml, "zh-Hans-CN", true);
+
+        assertEquals("对这个世界如果你有太多的抱怨", document.lines().get(0).text());
+        assertEquals("對這個世界如果你有太多的抱怨", document.lines().get(0).translation());
+        assertTrue(document.lines().get(0).words().isEmpty());
+        assertEquals("再来一遍", document.lines().get(1).text());
+        assertEquals("One more time", document.lines().get(1).translation());
+        assertTrue(document.lines().get(1).words().isEmpty());
+    }
 }

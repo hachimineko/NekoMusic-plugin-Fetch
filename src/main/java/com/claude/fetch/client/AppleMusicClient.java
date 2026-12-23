@@ -185,7 +185,8 @@ public class AppleMusicClient {
                 if (ttml.isBlank()) {
                     continue;
                 }
-                RichLyrics.Document document = AppleMusicLyricsParser.parse(ttml, LYRICS_LANGUAGE);
+                RichLyrics.Document document =
+                        AppleMusicLyricsParser.parse(ttml, LYRICS_LANGUAGE, true);
                 if (!document.isEmpty()) {
                     return document;
                 }
@@ -255,6 +256,32 @@ public class AppleMusicClient {
      */
     public DownloadedAudio downloadAudio(long songId, Path workDir,
                                          DownloadProgressListener listener) throws IOException {
+        if (nativeAuth != null && !nativeAuth.tryCurrentMediaUserToken(false).isBlank()) {
+            Path nativeAudio = workDir.resolve("apple-" + songId + "-native.m4a");
+            try {
+                AppleNativeAuth.DownloadedTrack track = nativeAuth.downloadTrack(
+                        Long.toString(songId),
+                        nativeAudio,
+                        List.of("hires", "lossless"));
+                logger.info("Apple Music 无损下载完成 songId={} requested={} actual={} codec={} "
+                                + "sampleRate={} bitDepth={} bitRate={}",
+                        songId,
+                        track.requestedQuality(),
+                        track.actualQuality(),
+                        track.codec(),
+                        track.sampleRate(),
+                        track.bitDepth(),
+                        track.bitRate());
+                return new DownloadedAudio(nativeAudio, 0);
+            } catch (IOException e) {
+                logger.info("Apple Music 无损下载失败，回退 AAC 256 songId={}: {}",
+                        songId, e.getMessage());
+                try {
+                    Files.deleteIfExists(nativeAudio);
+                } catch (IOException ignored) {
+                }
+            }
+        }
         Playback playback = resolvePlayback(songId);
         Path encrypted = workDir.resolve("apple-" + songId + ".encrypted.mp4");
         Path decrypted = workDir.resolve("apple-" + songId + ".m4a");
