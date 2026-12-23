@@ -112,7 +112,12 @@ public final class FetchAdminApi {
             return;
         }
         noStore(response);
-        success(response, appleStatusPayload(apple.fetchAccountStatus()));
+        AppleNativeAuth.AccountData nativeData = appleNative.accountDataOrUnavailable();
+        AppleMusicClient.AppleAccountStatus status =
+                nativeData.available() && nativeData.ready()
+                        ? statusFromNative(nativeData)
+                        : apple.fetchAccountStatus();
+        success(response, appleStatusPayload(status, nativeData));
     }
 
     public void appleNativeLoginStart(HttpServletRequest request, HttpServletResponse response)
@@ -375,7 +380,8 @@ public final class FetchAdminApi {
     private Map<String, Object> appleLoginSuccess(AppleNativeAuth.TokenInfo token) throws Exception {
         persist(Map.of(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, token.token()));
         AppleMusicClient.AppleAccountStatus status = apple.fetchAccountStatus();
-        Map<String, Object> data = appleStatusPayload(status);
+        AppleNativeAuth.AccountData nativeData = appleNative.accountDataOrUnavailable();
+        Map<String, Object> data = appleStatusPayload(status, nativeData);
         if (!token.account().isBlank()
                 && String.valueOf(data.getOrDefault("nickname", "")).isBlank()) {
             data.put("nickname", token.account());
@@ -385,8 +391,32 @@ public final class FetchAdminApi {
         return data;
     }
 
-    private Map<String, Object> appleStatusPayload(AppleMusicClient.AppleAccountStatus status) {
-        AppleNativeAuth.AccountData nativeData = appleNative.accountDataOrUnavailable();
+    private static AppleMusicClient.AppleAccountStatus statusFromNative(
+            AppleNativeAuth.AccountData nativeData) {
+        AppleNativeAuth.Profile profile = nativeData.profile();
+        AppleNativeAuth.Subscription subscription = nativeData.subscription();
+        String nickname = firstNonBlank(
+                profile == null ? "" : profile.name(),
+                nativeData.account());
+        String handle = profile == null ? "" : profile.handle();
+        String avatar = profile == null ? "" : profile.avatarUrl();
+        Boolean subscriptionActive = subscription != null ? subscription.active() : null;
+        if (subscriptionActive == null && profile != null) {
+            subscriptionActive = profile.subscriptionActive();
+        }
+        return new AppleMusicClient.AppleAccountStatus(
+                true,
+                true,
+                nativeData.region(),
+                nickname,
+                handle,
+                avatar,
+                subscriptionActive);
+    }
+
+    private static Map<String, Object> appleStatusPayload(
+            AppleMusicClient.AppleAccountStatus status,
+            AppleNativeAuth.AccountData nativeData) {
         String nickname = firstNonBlank(status.nickname());
         String handle = firstNonBlank(status.handle());
         String avatarUrl = firstNonBlank(status.avatarUrl());
