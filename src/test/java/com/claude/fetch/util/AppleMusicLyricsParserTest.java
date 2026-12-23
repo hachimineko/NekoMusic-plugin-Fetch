@@ -84,6 +84,31 @@ class AppleMusicLyricsParserTest {
     }
 
     @Test
+    void keepsBackgroundVocalsWhenPromotingTranslatedLyrics() {
+        String ttml = """
+                <tt><head><metadata><translations>
+                  <translation xml:lang="zh-Hans"><text for="L1">
+                    <span begin="1" end="2">所以</span><span begin="2" end="3">爱错</span>
+                    <span ttm:role="x-bg"><span begin="2" end="3">(所以爱错)</span></span>
+                  </text></translation>
+                </translations></metadata></head>
+                <body><p begin="1" end="3" itunes:key="L1">
+                  <span begin="1" end="2">所以</span><span begin="2" end="3">愛錯</span>
+                  <span ttm:role="x-bg"><span begin="2" end="3">(所以愛錯)</span></span>
+                </p></body></tt>
+                """;
+
+        RichLyrics.Document document =
+                AppleMusicLyricsParser.parse(ttml, "zh-Hans-CN", true);
+
+        assertEquals(1, document.lines().size());
+        RichLyrics.Line line = document.lines().get(0);
+        assertEquals("所以爱错 (所以爱错)", line.text());
+        assertNull(line.translation());
+        assertFalse(line.background());
+    }
+
+    @Test
     void omitsTranslationWhenLanguageDoesNotMatch() {
         String ttml = """
                 <tt><head><metadata><translations>
