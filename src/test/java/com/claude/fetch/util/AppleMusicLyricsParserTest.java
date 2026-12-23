@@ -27,31 +27,60 @@ class AppleMusicLyricsParserTest {
 
         RichLyrics.Document document = AppleMusicLyricsParser.parse(ttml, "zh-Hans-CN");
 
-        assertEquals(3, document.lines().size());
+        assertEquals(2, document.lines().size());
         RichLyrics.Line main = document.lines().get(0);
         assertEquals(1500, main.startMs());
         assertEquals(3000, main.endMs());
-        assertEquals("Hello world", main.text());
+        assertEquals("Hello world (yeah)", main.text());
         assertEquals("你好 世界", main.translation());
         assertFalse(main.background());
-        assertEquals(2, main.words().size());
-        assertEquals("Hello ", main.words().get(0).text());
-        assertEquals(1500, main.words().get(0).startMs());
-        assertEquals("world", main.words().get(1).text());
-        assertEquals(2000, main.words().get(1).startMs());
+        assertTrue(main.words().isEmpty());
 
-        RichLyrics.Line background = document.lines().get(1);
-        assertTrue(background.background());
-        assertEquals("(yeah)", background.text());
-        assertEquals(2500, background.startMs());
-        assertEquals(2900, background.endMs());
-
-        RichLyrics.Line last = document.lines().get(2);
+        RichLyrics.Line last = document.lines().get(1);
         assertEquals(62_250, last.startMs());
         assertEquals(64_000, last.endMs());
         assertEquals("Line & two", last.text());
         assertTrue(last.words().isEmpty());
+    }
+
+    @Test
+    void preservesWordTimingWhenNoBackgroundOrTranslation() {
+        String ttml = """
+                <tt><body><p begin="1.500" end="3.000">
+                  <span begin="1.500" end="2.000">Hello</span>
+                  <span begin="2.000" end="3.000"> world</span>
+                </p></body></tt>
+                """;
+
+        RichLyrics.Document document = AppleMusicLyricsParser.parse(ttml);
+
+        assertEquals(1, document.lines().size());
+        RichLyrics.Line line = document.lines().get(0);
+        assertEquals("Hello world", line.text());
+        assertEquals(2, line.words().size());
+        assertEquals("Hello ", line.words().get(0).text());
+        assertEquals("world", line.words().get(1).text());
         assertFalse(RichLyrics.toEnhancedLrc(document).isBlank());
+    }
+
+    @Test
+    void mergesBackgroundAndPreventsOverlappingLineEnds() {
+        String ttml = """
+                <tt><body>
+                  <p begin="1.000" end="3.000">第一句<span ttm:role="x-bg"><span begin="2.0" end="2.5">(和声)</span></span></p>
+                  <p begin="2.500" end="4.000">第二句</p>
+                </body></tt>
+                """;
+
+        RichLyrics.Document document = AppleMusicLyricsParser.parse(ttml);
+
+        assertEquals(2, document.lines().size());
+        assertEquals("第一句 (和声)", document.lines().get(0).text());
+        assertEquals(1000, document.lines().get(0).startMs());
+        assertEquals(2500, document.lines().get(0).endMs());
+        assertEquals("第二句", document.lines().get(1).text());
+        assertEquals(2500, document.lines().get(1).startMs());
+        assertFalse(document.lines().get(0).background());
     }
 
     @Test
@@ -98,7 +127,7 @@ class AppleMusicLyricsParserTest {
                 AppleMusicLyricsParser.parse(ttml, "zh-Hans-CN", true);
 
         assertEquals("对这个世界如果你有太多的抱怨", document.lines().get(0).text());
-        assertEquals("對這個世界如果你有太多的抱怨", document.lines().get(0).translation());
+        assertNull(document.lines().get(0).translation());
         assertTrue(document.lines().get(0).words().isEmpty());
         assertEquals("再来一遍", document.lines().get(1).text());
         assertEquals("One more time", document.lines().get(1).translation());
