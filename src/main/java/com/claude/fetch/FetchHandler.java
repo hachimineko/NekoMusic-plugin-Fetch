@@ -1,5 +1,6 @@
 package com.claude.fetch;
 
+import com.claude.fetch.client.AppleMusicClient;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
 import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.util.RichLyrics;
@@ -31,14 +32,16 @@ public final class FetchHandler {
 
     private final PluginContext context;
     private final FetchConfig config;
+    private final AppleMusicClient apple;
     private final NeteaseCloudMusicClient netease;
     private final QQMusicClient qq;
     private final Logger logger;
 
     public FetchHandler(PluginContext context, FetchConfig config,
-                        NeteaseCloudMusicClient netease, QQMusicClient qq) {
+                        AppleMusicClient apple, NeteaseCloudMusicClient netease, QQMusicClient qq) {
         this.context = context;
         this.config = config;
+        this.apple = apple;
         this.netease = netease;
         this.qq = qq;
         this.logger = context.logger();
@@ -63,6 +66,22 @@ public final class FetchHandler {
         Path workDir = null;
         try {
             workDir = Files.createTempDirectory(context.dataDirectory(), "fetch-");
+            ExternalFetchResult exactApple = tryExactApple(request, workDir, progress);
+            if (exactApple != null && exactApple.success()) {
+                return exactApple;
+            }
+            if (exactApple != null) {
+                logger.info("Apple Music 歌曲 ID 直取未成功，继续执行关键词搜索 source={} id={} title={}: {}",
+                        request.source(), request.sourceId(), request.title(), exactApple.message());
+            }
+            ExternalFetchResult appleResult = searchAndFetchApple(request, workDir, progress);
+            if (appleResult.success()) {
+                return appleResult;
+            }
+            if (!appleResult.message().isBlank()) {
+                logger.info("Apple Music 未取得可入库曲目，继续回退 title={} artist={}: {}",
+                        request.title(), request.artist(), appleResult.message());
+            }
             ExternalFetchResult exact = tryExactNetease(request, workDir, progress);
             if (exact != null && exact.success()) {
                 return exact;
@@ -84,9 +103,15 @@ public final class FetchHandler {
                     return qqResult;
                 }
             }
-            logger.warn("Fetch 请求未取得可入库曲目 source={} id={} title={} netease={} qqEnabled={}",
+            logger.warn("Fetch 请求未取得可入库曲目 source={} id={} title={} apple={} netease={} qqEnabled={}",
                     request.source(), request.sourceId(), request.title(),
-                    neteaseResult.message(), config.isQqSearchFillEnabled());
+                    appleResult.message(), neteaseResult.message(), config.isQqSearchFillEnabled());
+            if (config.isNeteaseSearchFillEnabled() && neteaseResult.handled()) {
+                return neteaseResult;
+            }
+            if (appleResult.handled()) {
+                return appleResult;
+            }
             return neteaseResult.handled()
                     ? neteaseResult
                     : ExternalFetchResult.failure("站内未命中，且 Fetch 插件未能从外部来源取得可下载曲目");
@@ -97,6 +122,199 @@ public final class FetchHandler {
         } finally {
             deleteRecursively(workDir);
         }
+    }
+
+    private ExternalFetchResult tryExactApple(
+            ExternalFetchRequest request, Path workDir, ExternalFetchProgress progress) throws Exception {
+        if (!config.isAppleMusicEnabled()
+                || !isAppleSource(request.source())
+                || request.sourceId() == null
+                || !request.sourceId().matches("[0-9]{1,20}")) {
+            return null;
+        }
+        if (!apple.isConfigured()) {
+            return ExternalFetchResult.failure("Apple Music 未配置 media-user-token");
+        }
+        long songId = Long.parseLong(request.sourceId());
+        AppleMusicClient.AppleSongCandidate candidate = apple.fetchSong(songId)
+                .orElse(new AppleMusicClient.AppleSongCandidate(
+                        songId,
+                        firstNonBlank(request.title(), ""),
+                        firstNonBlank(request.artist(), ""),
+                        firstNonBlank(request.album(), ""),
+                        "",
+                        request.durationMs()));
+        Optional<PluginMusicIngest.Result> result =
+                downloadApple(candidate, workDir, progress, true);
+        return toResult(result, request, "Apple Music 按歌曲 ID 下载失败");
+    }
+
+    private ExternalFetchResult searchAndFetchApple(
+            ExternalFetchRequest request, Path workDir, ExternalFetchProgress progress) {
+        if (!config.isAppleMusicEnabled()) {
+            return ExternalFetchResult.failure("Apple Music 下载未启用");
+        }
+        if (!apple.isConfigured()) {
+            return ExternalFetchResult.failure("Apple Music 未配置 media-user-token");
+        }
+        if (request.title().isBlank()) {
+            return ExternalFetchResult.failure("Apple Music 缺少歌名");
+        }
+        try {
+            List<AppleMusicClient.AppleSongCandidate> candidates =
+                    searchAppleCandidates(request.title(), request.artist());
+            logger.info("Apple Music 搜索完成 title={} artist={} candidates={}",
+                    request.title(), request.artist(), candidates.size());
+            for (AppleMusicClient.AppleSongCandidate candidate : candidates) {
+                try {
+                    Optional<PluginMusicIngest.Result> result =
+                            downloadApple(candidate, workDir, progress, false);
+                    if (result.isPresent()) {
+                        return toResult(result, request, "");
+                    }
+                } catch (AppleMusicClient.AuthenticationException e) {
+                    logger.warn("Apple Music 凭据不可用，停止 Apple 候选尝试 title={}: {}",
+                            request.title(), e.getMessage());
+                    break;
+                } catch (Exception e) {
+                    logger.info("Apple Music 候选下载失败，继续尝试下一首 id={} title={}: {}",
+                            candidate.id(), candidate.title(), e.getMessage());
+                }
+            }
+            return ExternalFetchResult.failure("Apple Music 未找到可下载曲目");
+        } catch (Exception e) {
+            logger.warn("Apple Music 搜索失败 title={} artist={}: {}",
+                    request.title(), request.artist(), e.getMessage());
+            return ExternalFetchResult.failure("Apple Music 搜索失败: " + rootMessage(e));
+        }
+    }
+
+    private Optional<PluginMusicIngest.Result> downloadApple(
+            AppleMusicClient.AppleSongCandidate candidate,
+            Path workDir,
+            ExternalFetchProgress progress,
+            boolean exactTitleOnly) throws Exception {
+        String title = candidate.title();
+        String artist = candidate.artist();
+        String album = candidate.album();
+        Optional<String> blocked = ContentFilter.match(
+                config.getContentBlacklistKeywords(), title, artist, album);
+        if (blocked.isPresent()) {
+            logger.info("跳过命中内容过滤的 Apple Music 曲目 id={} title={} keyword={}",
+                    candidate.id(), title, blocked.get());
+            return Optional.empty();
+        }
+        if (title.isBlank() || NonMusicContentFilter.match(title, artist, album).isPresent()) {
+            return Optional.empty();
+        }
+
+        AppleMusicClient.DownloadedAudio audio = apple.downloadAudio(
+                candidate.id(), workDir,
+                progress == null ? null : progress::onProgress);
+
+        String lyrics = PLACEHOLDER_LYRICS;
+        String lyricsFormat = "lrc";
+        try {
+            RichLyrics.Document rich = apple.fetchLyrics(candidate.id());
+            if (!rich.isEmpty()) {
+                lyrics = RichLyrics.serialize(rich);
+                lyricsFormat = RichLyrics.FORMAT;
+            }
+        } catch (IOException e) {
+            logger.info("Apple Music 歌词获取失败 songId={}: {}", candidate.id(), e.getMessage());
+        }
+        if (PLACEHOLDER_LYRICS.equals(lyrics)) {
+            LyricsPayload fallback = fetchFallbackLyrics(title, artist);
+            if (fallback != null) {
+                lyrics = fallback.content();
+                lyricsFormat = fallback.format();
+                logger.info("Apple Music 缺少歌词，已回退歌词源 songId={} format={}",
+                        candidate.id(), lyricsFormat);
+            }
+        }
+
+        Path cover = null;
+        if (candidate.coverUrl() != null && !candidate.coverUrl().isBlank()) {
+            Path attempt = workDir.resolve("apple-cover-" + candidate.id() + ".jpg");
+            try {
+                apple.downloadToFile(candidate.coverUrl(), attempt, null);
+                cover = attempt;
+            } catch (IOException e) {
+                logger.info("Apple Music 封面下载失败 songId={}: {}", candidate.id(), e.getMessage());
+            }
+        }
+
+        int durationSeconds = audio.durationSeconds() > 0
+                ? audio.durationSeconds()
+                : candidate.durationMs() / 1000;
+        return context.musicIngest().ingest(new PluginMusicIngest.Request(
+                audio.audioFile(),
+                cover,
+                title,
+                artist,
+                album,
+                "",
+                "",
+                durationSeconds,
+                config.getNeteaseFillUploadUserId(),
+                exactTitleOnly,
+                lyrics,
+                lyricsFormat));
+    }
+
+    private LyricsPayload fetchFallbackLyrics(String title, String artist) {
+        if (title == null || title.isBlank()) {
+            return null;
+        }
+        if (config.isNeteaseSearchFillEnabled()) {
+            try {
+                List<NeteaseCloudMusicClient.NeteaseSongCandidate> candidates =
+                        searchCandidates(title, artist);
+                for (int i = 0; i < Math.min(3, candidates.size()); i++) {
+                    NeteaseCloudMusicClient.NeteaseSongCandidate candidate = candidates.get(i);
+                    try {
+                        NeteaseCloudMusicClient.LyricApiPayload payload =
+                                netease.fetchLyricPayload(candidate.id());
+                        if (payload.rich() != null && !payload.rich().isEmpty()) {
+                            return new LyricsPayload(
+                                    RichLyrics.serialize(payload.rich()), RichLyrics.FORMAT);
+                        }
+                        if (payload.primaryLrc() != null && !payload.primaryLrc().isBlank()) {
+                            String lrc = RichLyrics.toLrc(payload.primaryLrc(), "lrc");
+                            if (!lrc.isBlank()) {
+                                return new LyricsPayload(lrc, "lrc");
+                            }
+                        }
+                    } catch (IOException e) {
+                        logger.info("Apple Music 回退网易云歌词失败 songId={}: {}",
+                                candidate.id(), e.getMessage());
+                    }
+                }
+            } catch (IOException e) {
+                logger.info("Apple Music 回退网易云歌词搜索失败 title={}: {}", title, e.getMessage());
+            }
+        }
+        if (config.isQqSearchFillEnabled()) {
+            try {
+                List<QQMusicClient.QqSongCandidate> candidates = searchQqCandidates(title, artist);
+                for (int i = 0; i < Math.min(3, candidates.size()); i++) {
+                    QQMusicClient.QqSongCandidate candidate = candidates.get(i);
+                    try {
+                        RichLyrics.Document rich = qq.fetchRichLyrics(candidate);
+                        if (rich != null && !rich.isEmpty()) {
+                            return new LyricsPayload(
+                                    RichLyrics.serialize(rich), RichLyrics.FORMAT);
+                        }
+                    } catch (IOException e) {
+                        logger.info("Apple Music 回退 QQ 歌词失败 mid={}: {}",
+                                candidate.mid(), e.getMessage());
+                    }
+                }
+            } catch (IOException e) {
+                logger.info("Apple Music 回退 QQ 歌词搜索失败 title={}: {}", title, e.getMessage());
+            }
+        }
+        return null;
     }
 
     private ExternalFetchResult tryExactNetease(
@@ -350,6 +568,24 @@ public final class FetchHandler {
         return merged;
     }
 
+    private List<AppleMusicClient.AppleSongCandidate> searchAppleCandidates(
+            String title, String artist) throws IOException {
+        List<AppleMusicClient.AppleSongCandidate> merged = new ArrayList<>();
+        for (String query : searchQueries(title, artist)) {
+            for (AppleMusicClient.AppleSongCandidate candidate : apple.searchSongs(query, 12)) {
+                if (isRelevant(candidate.title(), candidate.artist(), candidate.album(), title, artist)
+                        && merged.stream().noneMatch(item -> item.id() == candidate.id())) {
+                    merged.add(candidate);
+                }
+            }
+            if (!merged.isEmpty()) {
+                break;
+            }
+        }
+        merged.sort((a, b) -> Integer.compare(score(b, title, artist), score(a, title, artist)));
+        return merged;
+    }
+
     private List<QQMusicClient.QqSongCandidate> searchQqCandidates(String title, String artist)
             throws IOException {
         List<QQMusicClient.QqSongCandidate> merged = new ArrayList<>();
@@ -422,6 +658,9 @@ public final class FetchHandler {
         if (candidate instanceof NeteaseCloudMusicClient.NeteaseSongCandidate item) {
             title = item.title();
             artist = item.artist();
+        } else if (candidate instanceof AppleMusicClient.AppleSongCandidate item) {
+            title = item.title();
+            artist = item.artist();
         } else if (candidate instanceof QQMusicClient.QqSongCandidate item) {
             title = item.title();
             artist = item.artist();
@@ -468,6 +707,15 @@ public final class FetchHandler {
         return fallback == null ? "" : fallback.trim();
     }
 
+    private static boolean isAppleSource(String source) {
+        if (source == null) {
+            return false;
+        }
+        String value = source.trim().toLowerCase(Locale.ROOT);
+        return "apple".equals(value) || "apple_music".equals(value)
+                || "apple-music".equals(value) || "applemusic".equals(value);
+    }
+
     private static String rootMessage(Throwable error) {
         Throwable current = error;
         while (current.getCause() != null && current.getCause() != current) {
@@ -490,5 +738,8 @@ public final class FetchHandler {
             });
         } catch (IOException ignored) {
         }
+    }
+
+    private record LyricsPayload(String content, String format) {
     }
 }

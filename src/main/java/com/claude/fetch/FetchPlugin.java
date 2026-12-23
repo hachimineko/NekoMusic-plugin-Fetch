@@ -1,6 +1,7 @@
 package com.claude.fetch;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.claude.fetch.client.AppleMusicClient;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
 import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.client.QQMusicLoginService;
@@ -35,15 +36,19 @@ public final class FetchPlugin implements NekoPlugin {
         repository.ensureSchema();
         config.apply(repository.loadAll());
 
+        AppleMusicClient apple = new AppleMusicClient(mapper, config);
         this.netease = new NeteaseCloudMusicClient(config, mapper);
         this.qq = new QQMusicClient(mapper, config);
         QQMusicLoginService qqLogin = new QQMusicLoginService(mapper);
-        FetchHandler fetchHandler = new FetchHandler(context, config, netease, qq);
-        FetchAdminApi api = new FetchAdminApi(context, config, repository, netease, qq, qqLogin);
+        FetchHandler fetchHandler = new FetchHandler(context, config, apple, netease, qq);
+        FetchAdminApi api = new FetchAdminApi(
+                context, config, repository, apple, netease, qq, qqLogin);
         NeteaseAdminApi neteaseApi = new NeteaseAdminApi(context, netease);
 
         context.routes().get("/settings", (request, response) -> api.settings(request, response, false));
         context.routes().put("/settings", (request, response) -> api.settings(request, response, true));
+        context.routes().get("/apple/status", api::appleStatus);
+        context.routes().post("/apple/logout", api::appleLogout);
         context.routes().get("/netease/status", api::neteaseStatus);
         context.routes().post("/netease/qr/key", api::neteaseQrKey);
         context.routes().get("/netease/qr/check", api::neteaseQrCheck);

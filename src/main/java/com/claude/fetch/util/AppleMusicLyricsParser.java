@@ -1,0 +1,433 @@
+package com.claude.fetch.util;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Apple Music TTML 歌词解析：保留逐字/逐词时间、翻译和背景和声。
+ *
+ * <p>Apple Music 的主歌词接口返回 TTML，其中 {@code <p>} 为行、
+ * {@code <span begin end>} 为字词时间，{@code ttm:role="x-bg"} 为背景和声，
+ * {@code <translation>} 为本地化翻译。这里转换成宿主的 {@link RichLyrics} 格式。</p>
+ */
+public final class AppleMusicLyricsParser {
+
+    public static final String DEFAULT_LANGUAGE = "zh-Hans-CN";
+
+    private static final Pattern TRANSLATION_BLOCK = Pattern.compile(
+            "(?s)<translation\\b([^>]*)>(.*?)</translation\\s*>");
+    private static final Pattern TEXT_ELEMENT = Pattern.compile(
+            "(?s)<text\\b([^>]*)>(.*?)</text\\s*>");
+    private static final Pattern BODY = Pattern.compile(
+            "(?s)<body\\b[^>]*>(.*?)</body\\s*>");
+    private static final Pattern PARAGRAPH = Pattern.compile(
+            "(?s)<p\\b([^>]*)>(.*?)</p\\s*>");
+    private static final Pattern TOKEN = Pattern.compile(
+            "(?s)<!--.*?-->|<!\\[CDATA\\[.*?\\]\\]>|<[^>]+>|[^<]+");
+    private static final Pattern TAGS = Pattern.compile("(?s)<[^>]+>");
+    private static final Pattern NUMERIC_ENTITY = Pattern.compile(
+            "&#([xX][0-9a-fA-F]+|[0-9]+);");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
+    private AppleMusicLyricsParser() {
+    }
+
+    public static RichLyrics.Document parse(String ttml) {
+        return parse(ttml, DEFAULT_LANGUAGE);
+    }
+
+    public static RichLyrics.Document parse(String ttml, String preferredLanguage) {
+        if (ttml == null || ttml.isBlank()) {
+            return empty();
+        }
+        Map<String, String> translations = parseTranslations(ttml, preferredLanguage);
+        String body = extractBody(ttml);
+        List<RichLyrics.Line> lines = new ArrayList<>();
+        Matcher paragraph = PARAGRAPH.matcher(body);
+        while (paragraph.find()) {
+            String attrs = paragraph.group(1);
+            String content = paragraph.group(2);
+            long lineStart = parseTime(attribute(attrs, "begin"));
+            long lineEnd = parseTime(attribute(attrs, "end"));
+            String key = attribute(attrs, "itunes:key");
+            String translation = key == null ? null : translations.get(key);
+            ParsedParagraph parsed = parseParagraph(content, lineStart, lineEnd, translation);
+            if (parsed.main() != null) {
+                lines.add(parsed.main());
+            }
+            lines.addAll(parsed.backgrounds());
+        }
+        return lines.isEmpty() ? empty() : RichLyrics.document(lines);
+    }
+
+    private static ParsedParagraph parseParagraph(
+            String content, long lineStart, long lineEnd, String translation) {
+        StringBuilder mainText = new StringBuilder();
+        StringBuilder pendingBeforeFirstWord = new StringBuilder();
+        List<WordBuilder> words = new ArrayList<>();
+        List<BackgroundBuilder> backgrounds = new ArrayList<>();
+        Deque<Frame> stack = new ArrayDeque<>();
+        WordBuilder currentWord = null;
+
+        Matcher token = TOKEN.matcher(content);
+        while (token.find()) {
+            String value = token.group();
+            if (value.startsWith("<!--")) {
+                continue;
+            }
+            if (value.startsWith("<![CDATA[")) {
+                String text = value.length() >= 12
+                        ? value.substring(9, value.length() - 3)
+                        : "";
+                currentWord = appendText(text, stack, mainText, pendingBeforeFirstWord,
+                        words, currentWord);
+                continue;
+            }
+            if (value.startsWith("<")) {
+                if (value.startsWith("</")) {
+                    if (!stack.isEmpty()) {
+                        Frame closed = stack.pop();
+                        if (closed.word != null) {
+                            currentWord = nearestWord(stack);
+                        }
+                    }
+                    continue;
+                }
+                if (value.matches("(?is)<br\\b[^>]*>")) {
+                    currentWord = appendText(" ", stack, mainText, pendingBeforeFirstWord,
+                            words, currentWord);
+                    continue;
+                }
+                if (!value.matches("(?is)<span\\b[^>]*>")) {
+                    continue;
+                }
+                if (value.matches("(?s)<span\\b[^>]*/>")) {
+                    continue;
+                }
+                String attrs = value.substring(5, value.length() - 1);
+                boolean parentBackground = !stack.isEmpty() && stack.peek().background;
+                String role = attribute(attrs, "ttm:role");
+                if (role == null) {
+                    role = attribute(attrs, "role");
+                }
+                boolean roleBackground = role != null && "x-bg".equalsIgnoreCase(role);
+                boolean background = parentBackground || roleBackground;
+                long begin = parseTime(attribute(attrs, "begin"));
+                long end = parseTime(attribute(attrs, "end"));
+
+                Frame frame = new Frame();
+                frame.background = background;
+
+                if (background) {
+                    if (!parentBackground) {
+                        BackgroundBuilder builder = new BackgroundBuilder();
+                        builder.start = begin;
+                        builder.end = end;
+                        backgrounds.add(builder);
+                        frame.backgroundBuilder = builder;
+                    } else {
+                        frame.backgroundBuilder = stack.peek().backgroundBuilder;
+                    }
+                    BackgroundBuilder builder = frame.backgroundBuilder;
+                    if (builder != null) {
+                        if (builder.start < 0 && begin >= 0) {
+                            builder.start = begin;
+                        }
+                        if (end > builder.end) {
+                            builder.end = end;
+                        }
+                    }
+                } else if (currentWord == null && begin >= 0 && end > begin) {
+                    WordBuilder word = new WordBuilder(begin, end);
+                    if (words.isEmpty() && !pendingBeforeFirstWord.isEmpty()
+                            && !pendingBeforeFirstWord.toString().isBlank()) {
+                        word.text.append(pendingBeforeFirstWord);
+                        pendingBeforeFirstWord.setLength(0);
+                    }
+                    words.add(word);
+                    currentWord = word;
+                    frame.word = word;
+                }
+                stack.push(frame);
+                continue;
+            }
+
+            currentWord = appendText(decodeXml(value), stack, mainText,
+                    pendingBeforeFirstWord, words, currentWord);
+        }
+
+        String normalizedMain = normalizeText(mainText.toString());
+        List<RichLyrics.Word> richWords = new ArrayList<>();
+        StringBuilder joinedWords = new StringBuilder();
+        for (WordBuilder word : words) {
+            if (word.text.isEmpty()) {
+                continue;
+            }
+            String text = word.text.toString();
+            joinedWords.append(text);
+            richWords.add(new RichLyrics.Word(word.start, word.end, text));
+        }
+        String joined = normalizeText(joinedWords.toString());
+        String lineText = richWords.isEmpty() ? normalizedMain : joined;
+        if (lineText.isBlank()) {
+            lineText = normalizedMain;
+        }
+
+        long start = lineStart >= 0 ? lineStart
+                : (!richWords.isEmpty() ? richWords.getFirst().startMs() : 0);
+        long end = lineEnd > start ? lineEnd
+                : (!richWords.isEmpty() ? richWords.getLast().endMs() : 0);
+
+        RichLyrics.Line main = null;
+        if (!lineText.isBlank()) {
+            main = new RichLyrics.Line(
+                    start,
+                    end,
+                    lineText,
+                    blankToNull(translation),
+                    null,
+                    false,
+                    richWords);
+        }
+
+        List<RichLyrics.Line> backgroundLines = new ArrayList<>();
+        for (BackgroundBuilder background : backgrounds) {
+            String text = normalizeText(background.text.toString());
+            if (text.isBlank()) {
+                continue;
+            }
+            long backgroundStart = background.start >= 0 ? background.start : start;
+            long backgroundEnd = background.end > backgroundStart
+                    ? background.end : (end > backgroundStart ? end : backgroundStart + 1);
+            backgroundLines.add(new RichLyrics.Line(
+                    backgroundStart,
+                    backgroundEnd,
+                    text,
+                    null,
+                    null,
+                    true,
+                    List.of()));
+        }
+        return new ParsedParagraph(main, backgroundLines);
+    }
+
+    private static WordBuilder appendText(
+            String text,
+            Deque<Frame> stack,
+            StringBuilder mainText,
+            StringBuilder pendingBeforeFirstWord,
+            List<WordBuilder> words,
+            WordBuilder currentWord) {
+        if (!stack.isEmpty() && stack.peek().background) {
+            BackgroundBuilder background = stack.peek().backgroundBuilder;
+            if (background != null) {
+                background.text.append(text);
+            }
+            return currentWord;
+        }
+        mainText.append(text);
+        if (currentWord != null) {
+            currentWord.text.append(text);
+        } else if (!words.isEmpty()) {
+            words.getLast().text.append(text);
+        } else {
+            pendingBeforeFirstWord.append(text);
+        }
+        return currentWord;
+    }
+
+    private static WordBuilder nearestWord(Deque<Frame> stack) {
+        for (Frame frame : stack) {
+            if (frame.word != null) {
+                return frame.word;
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, String> parseTranslations(String ttml, String preferredLanguage) {
+        Map<String, String> result = new LinkedHashMap<>();
+        Matcher blocks = TRANSLATION_BLOCK.matcher(ttml);
+        String bestContent = null;
+        int bestScore = 0;
+        while (blocks.find()) {
+            String attrs = blocks.group(1);
+            String language = attribute(attrs, "xml:lang");
+            if (language == null) {
+                language = attribute(attrs, "lang");
+            }
+            int score = languageScore(language, preferredLanguage);
+            if (score > bestScore) {
+                bestScore = score;
+                bestContent = blocks.group(2);
+            }
+        }
+        if (bestContent == null) {
+            return result;
+        }
+        Matcher items = TEXT_ELEMENT.matcher(bestContent);
+        while (items.find()) {
+            String key = attribute(items.group(1), "for");
+            if (key == null || key.isBlank()) {
+                continue;
+            }
+            String value = normalizeText(decodeXml(TAGS.matcher(items.group(2))
+                    .replaceAll(" ")));
+            if (!value.isBlank()) {
+                result.put(key.trim(), value);
+            }
+        }
+        return result;
+    }
+
+    private static int languageScore(String language, String preferred) {
+        if (language == null || language.isBlank()) {
+            return 0;
+        }
+        String candidate = language.trim().toLowerCase(Locale.ROOT).replace('_', '-');
+        String target = (preferred == null ? DEFAULT_LANGUAGE : preferred)
+                .trim().toLowerCase(Locale.ROOT).replace('_', '-');
+        if (candidate.equals(target)) {
+            return 4;
+        }
+        if (candidate.startsWith(target) || target.startsWith(candidate)) {
+            return 3;
+        }
+        String candidateBase = candidate.split("-")[0];
+        String targetBase = target.split("-")[0];
+        if (!candidateBase.equals(targetBase)) {
+            return 0;
+        }
+        if (target.contains("hans") && candidate.contains("hans")) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private static String extractBody(String ttml) {
+        Matcher body = BODY.matcher(ttml);
+        return body.find() ? body.group(1) : ttml;
+    }
+
+    private static String attribute(String attrs, String name) {
+        if (attrs == null || attrs.isBlank()) {
+            return null;
+        }
+        Pattern pattern = Pattern.compile(
+                "(?is)(?:^|\\s)" + Pattern.quote(name) + "\\s*=\\s*([\"'])(.*?)\\1");
+        Matcher matcher = pattern.matcher(attrs);
+        return matcher.find() ? matcher.group(2) : null;
+    }
+
+    private static long parseTime(String value) {
+        if (value == null || value.isBlank()) {
+            return -1;
+        }
+        String text = value.trim().toLowerCase(Locale.ROOT);
+        try {
+            if (text.endsWith("ms")) {
+                return Math.round(Double.parseDouble(text.substring(0, text.length() - 2)));
+            }
+            if (text.endsWith("h")) {
+                return Math.round(Double.parseDouble(text.substring(0, text.length() - 1))
+                        * 3_600_000.0);
+            }
+            if (text.endsWith("m")) {
+                return Math.round(Double.parseDouble(text.substring(0, text.length() - 1))
+                        * 60_000.0);
+            }
+            if (text.endsWith("s")) {
+                return Math.round(Double.parseDouble(text.substring(0, text.length() - 1))
+                        * 1_000.0);
+            }
+            if (!text.contains(":")) {
+                return Math.round(Double.parseDouble(text) * 1_000.0);
+            }
+            double seconds = 0;
+            for (String part : text.split(":")) {
+                seconds = seconds * 60.0 + Double.parseDouble(part);
+            }
+            return Math.round(seconds * 1_000.0);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static String decodeXml(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        String decoded = value
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&nbsp;", " ");
+        Matcher numeric = NUMERIC_ENTITY.matcher(decoded);
+        StringBuilder out = new StringBuilder(decoded.length());
+        while (numeric.find()) {
+            String raw = numeric.group(1);
+            int codePoint;
+            try {
+                codePoint = raw.startsWith("x") || raw.startsWith("X")
+                        ? Integer.parseInt(raw.substring(1), 16)
+                        : Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                codePoint = -1;
+            }
+            String replacement = codePoint >= 0 && codePoint <= Character.MAX_CODE_POINT
+                    ? new String(Character.toChars(codePoint)) : numeric.group();
+            numeric.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        numeric.appendTail(out);
+        return out.toString().replace("&amp;", "&");
+    }
+
+    private static String normalizeText(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return WHITESPACE.matcher(value.replace('\u00A0', ' ')).replaceAll(" ").trim();
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static RichLyrics.Document empty() {
+        return new RichLyrics.Document(RichLyrics.VERSION, List.of());
+    }
+
+    private record ParsedParagraph(RichLyrics.Line main, List<RichLyrics.Line> backgrounds) {
+    }
+
+    private static final class Frame {
+        private boolean background;
+        private WordBuilder word;
+        private BackgroundBuilder backgroundBuilder;
+    }
+
+    private static final class WordBuilder {
+        private final long start;
+        private final long end;
+        private final StringBuilder text = new StringBuilder();
+
+        private WordBuilder(long start, long end) {
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    private static final class BackgroundBuilder {
+        private long start = -1;
+        private long end = -1;
+        private final StringBuilder text = new StringBuilder();
+    }
+}

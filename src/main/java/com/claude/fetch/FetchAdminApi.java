@@ -2,6 +2,7 @@ package com.claude.fetch;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.claude.fetch.client.AppleMusicClient;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
 import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.client.QQMusicLoginService;
@@ -17,19 +18,23 @@ import java.util.Map;
 /** 插件设置与第三方扫码登录接口。 */
 public final class FetchAdminApi {
 
-    private static final Map<String, String> ALLOWED_KEYS = Map.of(
-            FetchConfig.NET_EASE_ENABLED, "bool",
-            FetchConfig.NET_EASE_COOKIE, "secret",
-            FetchConfig.NET_EASE_QUALITY, "text",
-            FetchConfig.NET_EASE_TIMEOUT, "int",
-            FetchConfig.NET_EASE_PARALLEL, "int",
-            FetchConfig.QQ_ENABLED, "bool",
-            FetchConfig.QQ_COOKIE, "secret",
-            FetchConfig.CONTENT_BLACKLIST, "text");
+    private static final Map<String, String> ALLOWED_KEYS = Map.ofEntries(
+            Map.entry(FetchConfig.APPLE_MUSIC_ENABLED, "bool"),
+            Map.entry(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, "secret"),
+            Map.entry(FetchConfig.APPLE_MUSIC_STOREFRONT, "text"),
+            Map.entry(FetchConfig.NET_EASE_ENABLED, "bool"),
+            Map.entry(FetchConfig.NET_EASE_COOKIE, "secret"),
+            Map.entry(FetchConfig.NET_EASE_QUALITY, "text"),
+            Map.entry(FetchConfig.NET_EASE_TIMEOUT, "int"),
+            Map.entry(FetchConfig.NET_EASE_PARALLEL, "int"),
+            Map.entry(FetchConfig.QQ_ENABLED, "bool"),
+            Map.entry(FetchConfig.QQ_COOKIE, "secret"),
+            Map.entry(FetchConfig.CONTENT_BLACKLIST, "text"));
 
     private final PluginContext context;
     private final FetchConfig config;
     private final FetchSettingsRepository repository;
+    private final AppleMusicClient apple;
     private final NeteaseCloudMusicClient netease;
     private final QQMusicClient qq;
     private final QQMusicLoginService qqLogin;
@@ -37,11 +42,12 @@ public final class FetchAdminApi {
     private final PluginAdmin admin;
 
     public FetchAdminApi(PluginContext context, FetchConfig config, FetchSettingsRepository repository,
-                         NeteaseCloudMusicClient netease, QQMusicClient qq,
+                         AppleMusicClient apple, NeteaseCloudMusicClient netease, QQMusicClient qq,
                          QQMusicLoginService qqLogin) {
         this.context = context;
         this.config = config;
         this.repository = repository;
+        this.apple = apple;
         this.netease = netease;
         this.qq = qq;
         this.qqLogin = qqLogin;
@@ -85,12 +91,46 @@ public final class FetchAdminApi {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("values", config.publicValues());
             data.put("secrets", Map.of(
+                    FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN,
+                    !config.getAppleMusicMediaUserToken().isBlank(),
                     FetchConfig.NET_EASE_COOKIE, !config.getNeteaseCookie().isBlank(),
                     FetchConfig.QQ_COOKIE, !config.getQqCookie().isBlank()));
             success(response, data);
         } catch (Exception e) {
             context.logger().warn("保存 Fetch 插件设置失败: {}", e.getMessage(), e);
             error(response, 500, "保存设置失败");
+        }
+    }
+
+    public void appleStatus(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        if (!admin.requireAdmin(request, response)) {
+            return;
+        }
+        noStore(response);
+        AppleMusicClient.AppleAccountStatus status = apple.fetchAccountStatus();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("configured", status.configured());
+        data.put("loggedIn", status.loggedIn());
+        data.put("nickname", status.nickname().isBlank()
+                ? (status.loggedIn() ? "Apple Music" : "未登录") : status.nickname());
+        data.put("avatarUrl", "");
+        data.put("userId", 0L);
+        data.put("storefront", status.storefront());
+        success(response, data);
+    }
+
+    public void appleLogout(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        if (!admin.requireAdmin(request, response)) {
+            return;
+        }
+        noStore(response);
+        try {
+            persist(Map.of(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, ""));
+            success(response, Map.of("loggedIn", false));
+        } catch (Exception e) {
+            error(response, 500, "清除 Apple Music 凭据失败");
         }
     }
 

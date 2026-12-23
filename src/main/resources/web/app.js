@@ -57,6 +57,8 @@ async function request(path, options = {}) {
 
 function applySettings(data) {
   const values = data.values || {}
+  $('apple-enabled').checked = values['apple_music_search_fill.enabled'] === 'true'
+  $('apple-storefront').value = values['apple_music_search_fill.storefront'] || 'auto'
   $('netease-enabled').checked = values['netease_search_fill.enabled'] === 'true'
   $('netease-quality').value = values['netease_search_fill.quality'] || 'hires'
   $('netease-timeout').value = values['netease_search_fill.http_timeout_seconds'] || '45'
@@ -67,12 +69,14 @@ function applySettings(data) {
 }
 
 function updateOverview() {
+  const apple = $('apple-enabled').checked
   const netease = $('netease-enabled').checked
   const qq = $('qq-enabled').checked
+  $('overview-apple').textContent = apple ? '已启用' : '已停用'
   $('overview-netease').textContent = netease ? '已启用' : '已停用'
   $('overview-qq').textContent = qq ? '已启用' : '已停用'
-  $('sidebar-state').style.background = netease || qq ? '#53d59a' : '#8a6b3d'
-  $('sidebar-state-text').textContent = netease || qq ? '下载服务运行中' : '下载源未启用'
+  $('sidebar-state').style.background = apple || netease || qq ? '#53d59a' : '#8a6b3d'
+  $('sidebar-state-text').textContent = apple || netease || qq ? '下载服务运行中' : '下载源未启用'
   updateFilterCount()
 }
 
@@ -156,12 +160,14 @@ function applyAccount(prefix, data) {
 
 async function loadSettings() {
   try {
-    const [settings, netease, qq] = await Promise.all([
+    const [settings, apple, netease, qq] = await Promise.all([
       request('/settings'),
+      request('/apple/status'),
       request('/netease/status'),
       request('/qq/status')
     ])
     applySettings(settings)
+    applyAccount('apple', apple)
     applyAccount('netease', netease)
     applyAccount('qq', qq)
     $('save-state').textContent = '已同步'
@@ -176,6 +182,8 @@ async function saveSettings() {
       method: 'PUT',
       body: JSON.stringify({
         values: {
+          'apple_music_search_fill.enabled': String($('apple-enabled').checked),
+          'apple_music_search_fill.storefront': $('apple-storefront').value,
           'netease_search_fill.enabled': String($('netease-enabled').checked),
           'netease_search_fill.quality': $('netease-quality').value,
           'netease_search_fill.http_timeout_seconds': $('netease-timeout').value,
@@ -264,11 +272,50 @@ async function startQqLogin() {
 }
 
 async function logout(prefix, path) {
-  if (!confirm(`确定退出${prefix === 'netease' ? '网易云' : ' QQ 音乐'}登录吗？`)) return
+  const label = prefix === 'netease' ? '网易云' : prefix === 'apple' ? ' Apple Music' : ' QQ 音乐'
+  if (!confirm(`确定退出${label}登录吗？`)) return
   try {
     await request(path, { method: 'POST' })
     applyAccount(prefix, { configured: false, loggedIn: false })
     setMessage('已退出登录')
+  } catch (error) {
+    setMessage(error.message, true)
+  }
+}
+
+function openAppleCredential() {
+  $('apple-credential-panel').hidden = false
+  $('apple-token').focus()
+  setMessage('')
+}
+
+async function saveAppleToken() {
+  const token = $('apple-token').value.trim()
+  if (!token) {
+    setMessage('请粘贴 media-user-token 或包含它的完整 Cookie', true)
+    return
+  }
+  try {
+    const settings = await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: {
+          'apple_music_search_fill.enabled': String($('apple-enabled').checked),
+          'apple_music_search_fill.media_user_token': token,
+          'apple_music_search_fill.storefront': $('apple-storefront').value
+        }
+      })
+    })
+    applySettings(settings)
+    const status = await request('/apple/status')
+    applyAccount('apple', status)
+    if (status.loggedIn) {
+      $('apple-token').value = ''
+      $('apple-credential-panel').hidden = true
+      setMessage(`Apple Music 凭据已保存（${String(status.storefront || '').toUpperCase()}）`)
+    } else {
+      setMessage('凭据已保存，但 Apple Music 暂未确认在线', true)
+    }
   } catch (error) {
     setMessage(error.message, true)
   }
@@ -732,6 +779,9 @@ function closeNeteaseDetail() {
 }
 
 $('save').addEventListener('click', saveSettings)
+$('apple-login').addEventListener('click', openAppleCredential)
+$('apple-save-token').addEventListener('click', saveAppleToken)
+$('apple-logout').addEventListener('click', () => logout('apple', '/apple/logout'))
 $('netease-login').addEventListener('click', startNeteaseLogin)
 $('qq-login').addEventListener('click', startQqLogin)
 $('netease-logout').addEventListener('click', () => logout('netease', '/netease/logout'))
@@ -740,6 +790,7 @@ $('content-blacklist').addEventListener('input', () => {
   updateFilterCount()
   $('save-state').textContent = '有未保存修改'
 })
+$('apple-enabled').addEventListener('change', updateOverview)
 $('netease-enabled').addEventListener('change', updateOverview)
 $('qq-enabled').addEventListener('change', updateOverview)
 $('netease-search-button').addEventListener('click', runNeteaseSearch)

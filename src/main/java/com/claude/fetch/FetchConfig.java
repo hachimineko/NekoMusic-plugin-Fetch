@@ -8,6 +8,10 @@ import java.util.Map;
 /** 插件运行配置；值来自插件专属数据表。 */
 public final class FetchConfig {
 
+    public static final String APPLE_MUSIC_ENABLED = "apple_music_search_fill.enabled";
+    public static final String APPLE_MUSIC_MEDIA_USER_TOKEN =
+            "apple_music_search_fill.media_user_token";
+    public static final String APPLE_MUSIC_STOREFRONT = "apple_music_search_fill.storefront";
     public static final String NET_EASE_ENABLED = "netease_search_fill.enabled";
     public static final String NET_EASE_COOKIE = "netease_search_fill.cookie";
     public static final String NET_EASE_QUALITY = "netease_search_fill.quality";
@@ -17,6 +21,9 @@ public final class FetchConfig {
     public static final String QQ_COOKIE = "qq_search_fill.cookie";
     public static final String CONTENT_BLACKLIST = "content_filter.blacklist";
 
+    private volatile boolean appleMusicEnabled = true;
+    private volatile String appleMusicMediaUserToken = "";
+    private volatile String appleMusicStorefront = "auto";
     private volatile boolean neteaseEnabled = true;
     private volatile String neteaseCookie = "";
     private volatile String neteaseQuality = "hires";
@@ -30,6 +37,10 @@ public final class FetchConfig {
         if (values == null) {
             return;
         }
+        appleMusicEnabled = bool(values, APPLE_MUSIC_ENABLED, appleMusicEnabled);
+        appleMusicMediaUserToken = text(
+                values, APPLE_MUSIC_MEDIA_USER_TOKEN, appleMusicMediaUserToken);
+        appleMusicStorefront = text(values, APPLE_MUSIC_STOREFRONT, appleMusicStorefront);
         neteaseEnabled = bool(values, NET_EASE_ENABLED, neteaseEnabled);
         neteaseCookie = text(values, NET_EASE_COOKIE, neteaseCookie);
         neteaseQuality = text(values, NET_EASE_QUALITY, neteaseQuality).trim();
@@ -41,6 +52,21 @@ public final class FetchConfig {
         if (neteaseQuality.isBlank()) {
             neteaseQuality = "hires";
         }
+        if (appleMusicStorefront.isBlank()) {
+            appleMusicStorefront = "auto";
+        }
+    }
+
+    public boolean isAppleMusicEnabled() {
+        return appleMusicEnabled;
+    }
+
+    public String getAppleMusicMediaUserToken() {
+        return appleMusicMediaUserToken;
+    }
+
+    public String getAppleMusicStorefront() {
+        return appleMusicStorefront;
     }
 
     public boolean isNeteaseSearchFillEnabled() {
@@ -85,6 +111,8 @@ public final class FetchConfig {
 
     public synchronized Map<String, String> publicValues() {
         Map<String, String> values = new LinkedHashMap<>();
+        values.put(APPLE_MUSIC_ENABLED, Boolean.toString(appleMusicEnabled));
+        values.put(APPLE_MUSIC_STOREFRONT, appleMusicStorefront);
         values.put(NET_EASE_ENABLED, Boolean.toString(neteaseEnabled));
         values.put(NET_EASE_QUALITY, neteaseQuality);
         values.put(NET_EASE_TIMEOUT, Integer.toString(neteaseHttpTimeoutSeconds));
@@ -96,6 +124,9 @@ public final class FetchConfig {
 
     public static Map<String, String> defaults() {
         Map<String, String> values = new LinkedHashMap<>();
+        values.put(APPLE_MUSIC_ENABLED, "true");
+        values.put(APPLE_MUSIC_MEDIA_USER_TOKEN, "");
+        values.put(APPLE_MUSIC_STOREFRONT, "auto");
         values.put(NET_EASE_ENABLED, "true");
         values.put(NET_EASE_COOKIE, "");
         values.put(NET_EASE_QUALITY, "hires");

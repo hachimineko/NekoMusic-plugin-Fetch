@@ -4,14 +4,16 @@
 [![Maven](https://img.shields.io/badge/Build-Maven-c71a36)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 
-NekoMusic 第三方下载插件。站内曲库没有匹配结果时，由插件接管网易云音乐、QQ 音乐取链与下载，并完成歌词处理、内容过滤和入库。
+NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Apple Music → 网易云音乐 → QQ 音乐** 顺序取链、下载与获取歌词，并完成歌词处理、内容过滤和入库。
 
-> 关键词：NekoMusic 插件、Fetch Plugin、第三方下载、网易云音乐下载、QQ 音乐下载、歌单导入、歌单补全、音乐插件、Java 插件、Maven、歌词清理。
+> 关键词：NekoMusic 插件、Fetch Plugin、第三方下载、Apple Music 下载、网易云音乐下载、QQ 音乐下载、歌单导入、歌单补全、音乐插件、Java 插件、Maven、歌词清理。
 
 ## 功能
 
 - 站内未命中时自动获取第三方曲目。
-- 支持网易云音乐与 QQ 音乐下载源。
+- 支持 Apple Music、网易云音乐与 QQ 音乐下载源；Apple Music 优先级最高。
+- Apple Music 通过网页播放接口获取 256 kbps AAC，使用 Widevine 许可证与 FFmpeg 解密，并支持 TTML 逐字歌词、翻译和背景和声。
+- Apple Music 缺歌词时依次回退网易云、QQ 歌词；Apple Music 不可用时整首回退网易云 → QQ。
 - 支持扫码登录与登录凭据保存。
 - 支持网易云账号、歌单、专辑、歌手、评论、榜单、推荐和云盘等接口能力，便于后续扩展。
 - 提供独立「网易云」后台页，可搜索歌曲、专辑、歌单和歌手，查看推荐、榜单、歌词与评论。
@@ -58,8 +60,9 @@ mvn -B test
 
 ## 插件设置
 
-- 账号与下载：合并账号登录、网易云账号资料、VIP 权益摘要和下载参数，避免重复页面。
+- 账号与下载：集中管理 Apple Music `media-user-token`、网易云账号、QQ 账号与下载参数。
 - 网易云浏览：独立分页搜索歌曲、专辑、歌单、歌手，并提供推荐、榜单快捷入口和详情面板。
+- Apple Music：启用状态、`media-user-token` 凭据、曲库地区和下载优先级。
 - 网易云音乐：启用状态、扫码登录、账号等级/听歌数/关注数/VIP 到期时间、优先音质、超时、并发数。
 - QQ 音乐：启用状态、扫码登录。
 - 内容过滤：每行一个关键词，命中后不会从第三方来源下载入库。
@@ -84,6 +87,17 @@ mvn -B test
 
 门面统一返回 `JsonNode`，保留网易云响应字段的弹性；登录 Cookie 只由插件设置表保存，
 匿名令牌、xeapi 公钥和 neapi 配置均为进程内存状态，不落盘、不输出到日志。
+
+## Apple Music 说明
+
+Apple Music 完整音频使用 Apple Music 网页播放链路（`webPlayback` → `28:ctrp256` HLS → Widevine 许可证），
+再由本机 `FFmpeg` 解密为普通 M4A 入库。需要：
+
+- 有效的 Apple Music 订阅；
+- 在 `music.apple.com` 登录后按 F12 → Application/应用 → Cookies → `https://music.apple.com`，复制 `media-user-token`（或整段 Cookie），填入插件「账号与下载 → Apple Music」；
+- 运行环境可执行 `ffmpeg`（或通过 `FFMPEG_PATH` 指定路径）。
+
+Apple Music 搜索、歌词和音频全部走 Apple 官方域名；歌词接口返回的 TTML 会转换成宿主的 `neko-v1` 富歌词格式。
 
 ## 目录结构
 
@@ -116,6 +130,9 @@ netease_search_fill.cookie
 netease_search_fill.quality
 netease_search_fill.http_timeout_seconds
 netease_search_fill.max_parallel_fills
+apple_music_search_fill.enabled
+apple_music_search_fill.media_user_token
+apple_music_search_fill.storefront
 qq_search_fill.enabled
 qq_search_fill.cookie
 content_filter.blacklist
@@ -125,6 +142,7 @@ content_filter.blacklist
 
 - 插件运行在受信任 Java 插件环境中，只安装来源可信的 JAR。
 - 登录凭据仅保存在插件设置表中。
+- Apple Music 凭据仅用于向 Apple Music 官方接口换取播放与歌词权限，不输出到日志。
 - 插件设置接口需要管理员身份。
 - 下载前会执行存储容量检查和内容过滤。
 

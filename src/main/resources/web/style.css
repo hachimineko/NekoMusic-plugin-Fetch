@@ -78,7 +78,7 @@ button { cursor: pointer; }
 .page-panel { display: none; }
 .page-panel.is-active { display: block; animation: page-in .18s ease; }
 @keyframes page-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.metric-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .metric-card, .panel { border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, rgba(19, 38, 57, .84), rgba(14, 29, 45, .84)); box-shadow: 0 16px 44px rgba(0, 0, 0, .16); }
 .metric-card { position: relative; padding: 18px; overflow: hidden; }
 .metric-card::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: linear-gradient(90deg, var(--cyan), transparent); opacity: .65; }
@@ -127,6 +127,7 @@ textarea { resize: vertical; line-height: 1.6; }
 .account-card__right { display: flex; align-items: center; gap: 12px; }
 .account-card--provider { display: flex; flex-direction: column; }
 .avatar { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; overflow: hidden; background: #c53e3c; font-weight: 800; }
+.avatar--apple { background: linear-gradient(135deg, #fa2d48, #ff6b81); color: #fff; }
 .avatar--qq { background: #299fd1; color: #041016; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .account-card__account-data { margin-top: 15px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(5, 15, 25, .36); }
@@ -142,12 +143,16 @@ textarea { resize: vertical; line-height: 1.6; }
 .account-card__download .form-grid { margin-top: 14px; }
 .account-card__download .inline-note { margin-top: 14px; }
 .source-tag { padding: 5px 9px; border-radius: 999px; font-size: 10px; }
+.source-tag--apple { background: rgba(250, 45, 72, .14); color: #ff9aaa; }
 .source-tag--netease { background: rgba(216, 59, 57, .13); color: #ff9b9b; }
 .source-tag--qq { background: rgba(42, 157, 210, .14); color: #78d9f8; }
 .account-card__actions { display: flex; gap: 9px; margin-top: 20px; }
 .qr-panel { margin-top: 16px; padding: 16px; border-radius: 11px; background: #f4f7f8; color: #26333b; text-align: center; }
 .qr-panel img { width: 220px; height: 220px; object-fit: contain; }
 .qr-panel p { margin: 6px 0 0; color: #62727c; font-size: 12px; }
+.apple-credential-panel { text-align: left; border: 1px solid var(--line); background: rgba(5, 15, 25, .55); color: var(--text); }
+.apple-credential-panel p { margin: 8px 0 12px; color: var(--muted); }
+.apple-credential-panel textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
 .block-field { display: grid; gap: 9px; }
 .filter-summary { display: flex; justify-content: space-between; gap: 20px; margin-top: 13px; color: var(--muted); font-size: 12px; }
 .step-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }

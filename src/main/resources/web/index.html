@@ -60,9 +60,14 @@
         <section class="page-panel is-active" data-panel="overview">
           <div class="metric-grid">
             <article class="metric-card">
+              <span class="metric-card__eyebrow">APPLE MUSIC</span>
+              <strong id="overview-apple">已启用</strong>
+              <p>最高优先级下载源</p>
+            </article>
+            <article class="metric-card">
               <span class="metric-card__eyebrow">NETEASE</span>
               <strong id="overview-netease">已启用</strong>
-              <p>网易云下载源</p>
+              <p>第二优先级下载源</p>
             </article>
             <article class="metric-card">
               <span class="metric-card__eyebrow">QQ MUSIC</span>
@@ -85,7 +90,7 @@
             <div>
               <span class="panel__eyebrow">DOWNLOAD PIPELINE</span>
               <h2>站内未命中的曲目，由插件接手</h2>
-              <p>解析、站内匹配仍由调用方完成；本插件负责第三方取链、下载、歌词清理与入库。</p>
+              <p>优先级 Apple Music → 网易云 → QQ；自动获取音频与歌词、清理后交给宿主入库。</p>
             </div>
             <div class="quick-grid">
               <button class="quick-card" type="button" data-goto="accounts">
@@ -177,6 +182,55 @@
             <article class="panel account-card account-card--provider">
               <div class="account-card__head">
                 <div class="account-card__user">
+                  <div class="avatar avatar--apple" id="apple-avatar">A</div>
+                  <div><strong id="apple-name">未登录</strong><p id="apple-hint">未配置 Apple Music 凭据</p></div>
+                </div>
+                <div class="account-card__right">
+                  <span class="source-tag source-tag--apple">Apple Music</span>
+                  <label class="switch" title="启用 Apple Music 下载">
+                    <input id="apple-enabled" type="checkbox">
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+              <div class="account-card__actions">
+                <button id="apple-login" class="button" type="button">配置凭据</button>
+                <button id="apple-logout" class="button button--ghost" type="button" hidden>清除凭据</button>
+              </div>
+              <div id="apple-credential-panel" class="qr-panel apple-credential-panel" hidden>
+                <label class="block-field">media-user-token 或完整 Cookie
+                  <textarea id="apple-token" rows="3" placeholder="从已登录 music.apple.com 的 Cookie 中复制 media-user-token"></textarea>
+                </label>
+                <p>在已登录的 music.apple.com 按 F12 → Application/应用 → Cookies → media-user-token，或粘贴整段 Cookie。需要 Apple Music 订阅。</p>
+                <button id="apple-save-token" class="button button--primary" type="button">保存并检测</button>
+              </div>
+              <div class="account-card__download">
+                <div class="account-card__download-head">
+                  <div><span class="panel__eyebrow">DOWNLOAD</span><h3>下载参数</h3></div>
+                  <span class="account-card__role">最高优先级</span>
+                </div>
+                <div class="form-grid">
+                  <label>曲库地区
+                    <select id="apple-storefront">
+                      <option value="auto">跟随账号</option>
+                      <option value="cn">中国大陆</option>
+                      <option value="us">美国</option>
+                      <option value="jp">日本</option>
+                      <option value="hk">香港</option>
+                      <option value="tw">台湾</option>
+                      <option value="sg">新加坡</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="inline-note">
+                  <span>缺少 Apple 歌词时依次回退网易云、QQ；Apple 不可用时整首回退网易云 → QQ。</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="panel account-card account-card--provider">
+              <div class="account-card__head">
+                <div class="account-card__user">
                   <div class="avatar" id="netease-avatar">云</div>
                   <div><strong id="netease-name">未登录</strong><p id="netease-hint">未配置登录凭据</p></div>
                 </div>
@@ -207,7 +261,7 @@
               <div class="account-card__download">
                 <div class="account-card__download-head">
                   <div><span class="panel__eyebrow">DOWNLOAD</span><h3>下载参数</h3></div>
-                  <span class="account-card__role">优先下载源</span>
+                  <span class="account-card__role">第二优先级</span>
                 </div>
                 <div class="form-grid">
                   <label>优先音质

@@ -121,7 +121,7 @@ public final class LyricsSanitizer {
         }
         List<RichLyrics.Word> cleaned = new ArrayList<>(words.size());
         for (RichLyrics.Word word : words) {
-            String text = cleanField(word.text());
+            String text = cleanWordField(word.text());
             if (!text.isBlank()) {
                 cleaned.add(new RichLyrics.Word(word.startMs(), word.endMs(), text));
             }
@@ -177,6 +177,23 @@ public final class LyricsSanitizer {
         String cleaned = matcher.replaceAll(" ");
         cleaned = EDGE_PUNCTUATION.matcher(cleaned).replaceAll("");
         return ONLY_PUNCTUATION.matcher(cleaned).matches() ? "" : cleaned;
+    }
+
+    /**
+     * 字级歌词需要保留词边界空格，否则英文逐词时间轴拼接后会丢失空格。
+     * 内部连续空白仍归一化，平台水印也照常清理。
+     */
+    private static String cleanWordField(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        boolean leading = Character.isWhitespace(value.charAt(0));
+        boolean trailing = Character.isWhitespace(value.charAt(value.length() - 1));
+        String cleaned = cleanField(value);
+        if (cleaned.isEmpty()) {
+            return "";
+        }
+        return (leading ? " " : "") + cleaned + (trailing ? " " : "");
     }
 
     private static String normalize(String value) {
