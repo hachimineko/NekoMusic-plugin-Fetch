@@ -805,7 +805,9 @@ public class QQMusicClient {
                 loggedInUin());
         long userId = parseLongValue(numericUin);
         String encryptedUin = firstNonEmpty(
-                fieldText(info, "encrypt_uin", "encryptUin", "euin"), encryptedUin());
+                fieldText(info, "encrypt_uin", "encryptUin", "euin"),
+                fieldText(baseData, "encrypt_uin", "encryptUin", "euin"),
+                encryptedUin());
 
         boolean vip = positive(info, "is_vip", "isVip", "vip");
         boolean svip = positive(info, "is_svip", "isSvip", "svip");
@@ -877,6 +879,9 @@ public class QQMusicClient {
             String expireRaw = firstNonEmpty(
                     fieldText(identity, "HugeVipEnd", "huge_vip_end", "overdate"),
                     fieldText(vipData.path("userinfo"), "expire"));
+            if (expireRaw.startsWith("0000-00-00")) {
+                expireRaw = "";
+            }
             if (!expireRaw.isBlank()) {
                 long parsed = parseTimeMillis(expireRaw);
                 if (parsed > 0) {
@@ -951,21 +956,19 @@ public class QQMusicClient {
 
     private JsonNode fetchHomepageHeader(String encryptedUin, String numericUin) {
         List<String> candidates = profileTargets(encryptedUin, numericUin);
-        for (int tabDetail : new int[]{1, 0}) {
-            for (String candidate : candidates) {
-                try {
-                    ObjectNode param = objectMapper.createObjectNode();
-                    param.put("uin", candidate);
-                    param.put("IsQueryTabDetail", tabDetail);
-                    JsonNode request = cgiCall(
-                            "music.UnifiedHomepage.UnifiedHomepageSrv",
-                            "GetHomepageHeader", param);
-                    if (codeOk(request) && request.path("data").path("Info").isObject()) {
-                        return request.path("data");
-                    }
-                } catch (IOException e) {
-                    logger.debug("QQ 音乐主页头查询失败 uin={}: {}", candidate, e.getMessage());
+        for (String candidate : candidates) {
+            try {
+                ObjectNode param = objectMapper.createObjectNode();
+                param.put("uin", candidate);
+                param.put("IsQueryTabDetail", 1);
+                JsonNode request = cgiCall(
+                        "music.UnifiedHomepage.UnifiedHomepageSrv",
+                        "GetHomepageHeader", param);
+                if (codeOk(request) && request.path("data").path("Info").isObject()) {
+                    return request.path("data");
                 }
+            } catch (IOException e) {
+                logger.debug("QQ 音乐主页头查询失败 uin={}: {}", candidate, e.getMessage());
             }
         }
         return null;
