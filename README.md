@@ -12,6 +12,7 @@ NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Appl
 
 - 站内未命中时自动获取第三方曲目。
 - 支持 Apple Music、网易云音乐与 QQ 音乐下载源；Apple Music 优先级最高。
+- 支持 Apple ID + 双重认证（2FA）后台原生登录，自动保存和刷新 `media-user-token`，无需手动复制 Cookie。
 - Apple Music 通过网页播放接口获取 256 kbps AAC，使用 Widevine 许可证与 FFmpeg 解密，并支持 TTML 逐字歌词、翻译和背景和声。
 - Apple Music 缺歌词时依次回退网易云、QQ 歌词；Apple Music 不可用时整首回退网易云 → QQ。
 - 支持扫码登录与登录凭据保存。
@@ -60,9 +61,9 @@ mvn -B test
 
 ## 插件设置
 
-- 账号与下载：集中管理 Apple Music `media-user-token`、网易云账号、QQ 账号与下载参数。
+- 账号与下载：集中管理 Apple ID 原生登录、Apple Music 补充令牌、网易云账号、QQ 账号与下载参数。
 - 网易云浏览：独立分页搜索歌曲、专辑、歌单、歌手，并提供推荐、榜单快捷入口和详情面板。
-- Apple Music：启用状态、`media-user-token` 凭据、曲库地区和下载优先级。
+- Apple Music：启用状态、Apple ID + 2FA 登录、手动令牌兼容入口、曲库地区和下载优先级。
 - 网易云音乐：启用状态、扫码登录、账号等级/听歌数/关注数/VIP 到期时间、优先音质、超时、并发数。
 - QQ 音乐：启用状态、扫码登录。
 - 内容过滤：每行一个关键词，命中后不会从第三方来源下载入库。
@@ -94,8 +95,12 @@ Apple Music 完整音频使用 Apple Music 网页播放链路（`webPlayback` �
 再由本机 `FFmpeg` 解密为普通 M4A 入库。需要：
 
 - 有效的 Apple Music 订阅；
-- 在 `music.apple.com` 登录后按 F12 → Application/应用 → Cookies → `https://music.apple.com`，复制 `media-user-token`（或整段 Cookie），填入插件「账号与下载 → Apple Music」；
+- 在插件「账号与下载 → Apple Music」点击 **Apple ID 登录**，输入 Apple ID、密码和双重认证验证码；
 - 运行环境可执行 `ffmpeg`（或通过 `FFMPEG_PATH` 指定路径）。
+
+Linux x64 后端已内置 `amlogin` 登录助手，登录会话由 `amcore-hiro-go` 保存在插件数据目录，
+密码和验证码不落盘、不写入日志。若部署在不支持原生登录的平台，仍可通过「改用手动令牌」粘贴
+`media-user-token` 作为兼容入口。
 
 Apple Music 搜索、歌词和音频全部走 Apple 官方域名；歌词接口返回的 TTML 会转换成宿主的 `neko-v1` 富歌词格式。
 
@@ -105,6 +110,7 @@ Apple Music 搜索、歌词和音频全部走 Apple 官方域名；歌词接口�
 src/main/java/com/claude/fetch/          插件生命周期、接口和下载流程
 src/main/java/com/claude/fetch/client/   网易云 / QQ 音乐客户端与接口门面
 src/main/java/com/claude/fetch/util/     歌词解析、清理、网络工具
+apple-helper/                            Apple ID + 2FA 原生登录助手源码（Go）
 src/main/resources/neko-plugin.json      插件清单
 src/main/resources/web/                  插件设置页
 src/test/                                单元测试

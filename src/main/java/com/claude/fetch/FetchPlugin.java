@@ -2,6 +2,7 @@ package com.claude.fetch;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.claude.fetch.client.AppleMusicClient;
+import com.claude.fetch.client.AppleNativeAuth;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
 import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.client.QQMusicLoginService;
@@ -22,6 +23,7 @@ public final class FetchPlugin implements NekoPlugin {
 
     private PluginContext context;
     private FetchConfig config;
+    private AppleNativeAuth appleNative;
     private NeteaseCloudMusicClient netease;
     private QQMusicClient qq;
     private final ThreadLocal<Boolean> searchFallbackInProgress = new ThreadLocal<>();
@@ -36,18 +38,22 @@ public final class FetchPlugin implements NekoPlugin {
         repository.ensureSchema();
         config.apply(repository.loadAll());
 
-        AppleMusicClient apple = new AppleMusicClient(mapper, config);
+        this.appleNative = new AppleNativeAuth(mapper, context.dataDirectory());
+        AppleMusicClient apple = new AppleMusicClient(mapper, config, appleNative);
         this.netease = new NeteaseCloudMusicClient(config, mapper);
         this.qq = new QQMusicClient(mapper, config);
         QQMusicLoginService qqLogin = new QQMusicLoginService(mapper);
         FetchHandler fetchHandler = new FetchHandler(context, config, apple, netease, qq);
         FetchAdminApi api = new FetchAdminApi(
-                context, config, repository, apple, netease, qq, qqLogin);
+                context, config, repository, apple, appleNative, netease, qq, qqLogin);
         NeteaseAdminApi neteaseApi = new NeteaseAdminApi(context, netease);
 
         context.routes().get("/settings", (request, response) -> api.settings(request, response, false));
         context.routes().put("/settings", (request, response) -> api.settings(request, response, true));
         context.routes().get("/apple/status", api::appleStatus);
+        context.routes().post("/apple/native/login/start", api::appleNativeLoginStart);
+        context.routes().post("/apple/native/login/verify", api::appleNativeLoginVerify);
+        context.routes().post("/apple/native/login/cancel", api::appleNativeLoginCancel);
         context.routes().post("/apple/logout", api::appleLogout);
         context.routes().get("/netease/status", api::neteaseStatus);
         context.routes().post("/netease/qr/key", api::neteaseQrKey);
@@ -133,6 +139,9 @@ public final class FetchPlugin implements NekoPlugin {
     public void onDisable() {
         if (context != null) {
             context.logger().info("Fetch 插件已停用");
+        }
+        if (appleNative != null) {
+            appleNative.close();
         }
     }
 }

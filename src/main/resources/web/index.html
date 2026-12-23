@@ -194,8 +194,30 @@
                 </div>
               </div>
               <div class="account-card__actions">
-                <button id="apple-login" class="button" type="button">配置凭据</button>
-                <button id="apple-logout" class="button button--ghost" type="button" hidden>清除凭据</button>
+                <button id="apple-login" class="button" type="button">Apple ID 登录</button>
+                <button id="apple-logout" class="button button--ghost" type="button" hidden>退出登录</button>
+              </div>
+              <div id="apple-native-panel" class="qr-panel apple-credential-panel" hidden>
+                <div id="apple-credentials-step">
+                  <label class="block-field">Apple ID
+                    <input id="apple-id" type="email" autocomplete="username" placeholder="Apple ID 邮箱">
+                  </label>
+                  <label class="block-field apple-field-gap">密码
+                    <input id="apple-password" type="password" autocomplete="current-password" placeholder="Apple ID 密码">
+                  </label>
+                  <p>密码只用于本次登录，不会保存，也不会写入日志。</p>
+                  <button id="apple-login-next" class="button button--primary" type="button">下一步</button>
+                  <button id="apple-use-token" class="text-button" type="button">改用手动令牌</button>
+                </div>
+                <div id="apple-2fa-panel" hidden>
+                  <label class="block-field">双重认证验证码
+                    <input id="apple-2fa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6 位验证码">
+                  </label>
+                  <p>验证码已发送到你的受信任设备。</p>
+                  <button id="apple-verify" class="button button--primary" type="button">验证并登录</button>
+                </div>
+                <p id="apple-login-hint" class="apple-login-hint" hidden></p>
+                <button id="apple-login-cancel" class="button button--ghost" type="button">取消</button>
               </div>
               <div id="apple-credential-panel" class="qr-panel apple-credential-panel" hidden>
                 <label class="block-field">media-user-token 或完整 Cookie
@@ -203,6 +225,7 @@
                 </label>
                 <p>在已登录的 music.apple.com 按 F12 → Application/应用 → Cookies → media-user-token，或粘贴整段 Cookie。需要 Apple Music 订阅。</p>
                 <button id="apple-save-token" class="button button--primary" type="button">保存并检测</button>
+                <button id="apple-use-native" class="text-button" type="button">返回 Apple ID 登录</button>
               </div>
               <div class="account-card__download">
                 <div class="account-card__download-head">

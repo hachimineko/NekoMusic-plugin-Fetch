@@ -3,6 +3,7 @@ package com.claude.fetch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.claude.fetch.client.AppleMusicClient;
+import com.claude.fetch.client.AppleNativeAuth;
 import com.claude.fetch.client.NeteaseCloudMusicClient;
 import com.claude.fetch.client.QQMusicClient;
 import com.claude.fetch.client.QQMusicLoginService;
@@ -35,6 +36,7 @@ public final class FetchAdminApi {
     private final FetchConfig config;
     private final FetchSettingsRepository repository;
     private final AppleMusicClient apple;
+    private final AppleNativeAuth appleNative;
     private final NeteaseCloudMusicClient netease;
     private final QQMusicClient qq;
     private final QQMusicLoginService qqLogin;
@@ -42,12 +44,14 @@ public final class FetchAdminApi {
     private final PluginAdmin admin;
 
     public FetchAdminApi(PluginContext context, FetchConfig config, FetchSettingsRepository repository,
-                         AppleMusicClient apple, NeteaseCloudMusicClient netease, QQMusicClient qq,
+                         AppleMusicClient apple, AppleNativeAuth appleNative,
+                         NeteaseCloudMusicClient netease, QQMusicClient qq,
                          QQMusicLoginService qqLogin) {
         this.context = context;
         this.config = config;
         this.repository = repository;
         this.apple = apple;
+        this.appleNative = appleNative;
         this.netease = netease;
         this.qq = qq;
         this.qqLogin = qqLogin;
@@ -117,7 +121,86 @@ public final class FetchAdminApi {
         data.put("avatarUrl", "");
         data.put("userId", 0L);
         data.put("storefront", status.storefront());
+        AppleNativeAuth.Status nativeStatus = appleNative.statusOrUnavailable();
+        data.put("nativeAvailable", nativeStatus.available());
+        data.put("nativeReady", nativeStatus.ready());
+        data.put("nativeLoginPending", nativeStatus.loginPending());
         success(response, data);
+    }
+
+    public void appleNativeLoginStart(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        if (!admin.requireAdmin(request, response)) {
+            return;
+        }
+        noStore(response);
+        try {
+            JsonNode root = mapper.readTree(request.getReader());
+            String appleId = root.path("appleId").asText("").trim();
+            String password = root.path("password").asText("");
+            if (appleId.isBlank() || password.isBlank()) {
+                error(response, 400, "请输入 Apple ID 和密码");
+                return;
+            }
+            AppleNativeAuth.LoginResult result = appleNative.startLogin(appleId, password);
+            if (result.needsTwoFactor()) {
+                success(response, Map.of(
+                        "status", "2fa",
+                        "loginId", result.loginId()));
+                return;
+            }
+            success(response, appleLoginSuccess(result.token()));
+        } catch (AppleNativeAuth.NativeAuthException e) {
+            context.logger().info("Apple ID 登录开始失败: code={} message={}", e.code(), e.getMessage());
+            appleNativeError(response, e);
+        } catch (Exception e) {
+            context.logger().warn("Apple ID 登录开始异常: {}", e.getMessage());
+            error(response, 502, "Apple ID 登录服务暂不可用");
+        }
+    }
+
+    public void appleNativeLoginVerify(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        if (!admin.requireAdmin(request, response)) {
+            return;
+        }
+        noStore(response);
+        try {
+            JsonNode root = mapper.readTree(request.getReader());
+            String loginId = root.path("loginId").asText("").trim();
+            String code = root.path("code").asText("").trim();
+            if (code.isBlank()) {
+                error(response, 400, "请输入双重认证验证码");
+                return;
+            }
+            AppleNativeAuth.LoginResult result = appleNative.verifyTwoFactor(loginId, code);
+            if (result.needsTwoFactor()) {
+                error(response, 400, "验证码未通过，请重试");
+                return;
+            }
+            success(response, appleLoginSuccess(result.token()));
+        } catch (AppleNativeAuth.NativeAuthException e) {
+            context.logger().info("Apple ID 2FA 验证失败: code={} message={}", e.code(), e.getMessage());
+            appleNativeError(response, e);
+        } catch (Exception e) {
+            context.logger().warn("Apple ID 2FA 验证异常: {}", e.getMessage());
+            error(response, 502, "Apple ID 双重认证服务暂不可用");
+        }
+    }
+
+    public void appleNativeLoginCancel(HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        if (!admin.requireAdmin(request, response)) {
+            return;
+        }
+        noStore(response);
+        try {
+            JsonNode root = mapper.readTree(request.getReader());
+            appleNative.cancelLogin(root.path("loginId").asText(""));
+            success(response, Map.of("status", "cancelled"));
+        } catch (Exception e) {
+            error(response, 502, "取消 Apple ID 登录失败");
+        }
     }
 
     public void appleLogout(HttpServletRequest request, HttpServletResponse response)
@@ -127,6 +210,11 @@ public final class FetchAdminApi {
         }
         noStore(response);
         try {
+            try {
+                appleNative.logout();
+            } catch (Exception e) {
+                context.logger().info("清理 Apple ID 原生会话失败: {}", e.getMessage());
+            }
             persist(Map.of(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, ""));
             success(response, Map.of("loggedIn", false));
         } catch (Exception e) {
@@ -295,6 +383,38 @@ public final class FetchAdminApi {
     private void persist(Map<String, String> values) throws Exception {
         repository.saveAll(values);
         config.apply(repository.loadAll());
+    }
+
+    private Map<String, Object> appleLoginSuccess(AppleNativeAuth.TokenInfo token) throws Exception {
+        persist(Map.of(FetchConfig.APPLE_MUSIC_MEDIA_USER_TOKEN, token.token()));
+        AppleMusicClient.AppleAccountStatus status = apple.fetchAccountStatus();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("configured", true);
+        data.put("loggedIn", true);
+        data.put("nickname", !status.nickname().isBlank()
+                ? status.nickname()
+                : (token.account().isBlank() ? "Apple Music" : token.account()));
+        data.put("avatarUrl", "");
+        data.put("userId", 0L);
+        data.put("storefront", !status.storefront().isBlank()
+                ? status.storefront()
+                : token.region());
+        data.put("status", "ok");
+        data.put("nativeAvailable", appleNative.isPlatformSupported());
+        data.put("nativeReady", true);
+        return data;
+    }
+
+    private static void appleNativeError(HttpServletResponse response,
+                                         AppleNativeAuth.NativeAuthException failure) throws IOException {
+        int status = switch (failure.code()) {
+            case "credentials", "invalid_code", "code", "session_expired",
+                    "need_2fa", "no_account" -> 400;
+            case "device_limit", "subscription", "account_limit" -> 409;
+            case "unsupported" -> 501;
+            default -> 502;
+        };
+        error(response, status, failure.getMessage());
     }
 
     private static boolean valid(String type, String value) {

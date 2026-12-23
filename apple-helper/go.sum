@@ -1,0 +1,4 @@
+github.com/SyngUp/amcore-hiro-go v1.7.1 h1:RkH01tUVYqXneV5GJ+lwUTxLCJayZ9jPj117HfyTIN4=
+github.com/SyngUp/amcore-hiro-go v1.7.1/go.mod h1:v6b3l5gkaafCZnk4ukZMYYisnPQGOvzX5x1OhBqT/l0=
+golang.org/x/time v0.16.0 h1:vMb6ptszcQMkcwiRTAuNNU50gom6++Q/6gY2hDM6VDE=
+golang.org/x/time v0.16.0/go.mod h1:rVKOqvZeKvrDKTQiAHJ7wmwP0RzleSphoEA9RcdLA0s=

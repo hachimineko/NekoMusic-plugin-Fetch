@@ -1,6 +1,8 @@
 const API_BASE = '/api/plugin/fetch'
 const token = localStorage.getItem('userToken') || ''
 let neteaseAccount = null
+let appleNativeAvailable = true
+let appleLoginId = ''
 
 const $ = (id) => document.getElementById(id)
 const message = $('message')
@@ -168,6 +170,10 @@ async function loadSettings() {
     ])
     applySettings(settings)
     applyAccount('apple', apple)
+    appleNativeAvailable = apple?.nativeAvailable !== false
+    if (!appleNativeAvailable && !apple?.loggedIn) {
+      $('apple-hint').textContent = '当前平台仅支持手动令牌'
+    }
     applyAccount('netease', netease)
     applyAccount('qq', qq)
     $('save-state').textContent = '已同步'
@@ -283,10 +289,119 @@ async function logout(prefix, path) {
   }
 }
 
-function openAppleCredential() {
+function openAppleLogin() {
+  setMessage('')
+  $('apple-credential-panel').hidden = true
+  if (!appleNativeAvailable) {
+    openAppleTokenPanel()
+    setMessage('当前平台不支持 Apple ID 原生登录，请使用手动令牌', true)
+    return
+  }
+  $('apple-native-panel').hidden = false
+  $('apple-credentials-step').hidden = false
+  $('apple-2fa-panel').hidden = true
+  $('apple-login-hint').hidden = true
+  $('apple-id').focus()
+}
+
+function openAppleTokenPanel() {
+  $('apple-native-panel').hidden = true
   $('apple-credential-panel').hidden = false
   $('apple-token').focus()
   setMessage('')
+}
+
+function clearAppleLoginForm() {
+  appleLoginId = ''
+  $('apple-id').value = ''
+  $('apple-password').value = ''
+  $('apple-2fa-code').value = ''
+  $('apple-credentials-step').hidden = false
+  $('apple-2fa-panel').hidden = true
+  $('apple-login-hint').hidden = true
+}
+
+function showAppleLoginError(text) {
+  $('apple-login-hint').textContent = text || 'Apple ID 登录失败'
+  $('apple-login-hint').hidden = false
+}
+
+function setButtonBusy(id, busy) {
+  const button = $(id)
+  if (!button) return
+  button.disabled = busy
+  button.setAttribute('aria-busy', busy ? 'true' : 'false')
+}
+
+function finishAppleLogin(data) {
+  $('apple-native-panel').hidden = true
+  $('apple-credential-panel').hidden = true
+  clearAppleLoginForm()
+  applyAccount('apple', data)
+  setMessage('Apple Music 登录成功')
+}
+
+async function startAppleNativeLogin() {
+  const appleId = $('apple-id').value.trim()
+  const password = $('apple-password').value
+  if (!appleId || !password) {
+    showAppleLoginError('请输入 Apple ID 和密码')
+    return
+  }
+  setButtonBusy('apple-login-next', true)
+  try {
+    const data = await request('/apple/native/login/start', {
+      method: 'POST',
+      body: JSON.stringify({ appleId, password })
+    })
+    if (data?.status === '2fa') {
+      appleLoginId = data.loginId || ''
+      $('apple-password').value = ''
+      $('apple-credentials-step').hidden = true
+      $('apple-2fa-panel').hidden = false
+      $('apple-login-hint').hidden = true
+      $('apple-2fa-code').focus()
+      return
+    }
+    finishAppleLogin(data)
+  } catch (error) {
+    showAppleLoginError(error.message)
+  } finally {
+    setButtonBusy('apple-login-next', false)
+  }
+}
+
+async function verifyAppleNativeLogin() {
+  const code = $('apple-2fa-code').value.trim()
+  if (!code) {
+    showAppleLoginError('请输入双重认证验证码')
+    return
+  }
+  setButtonBusy('apple-verify', true)
+  try {
+    const data = await request('/apple/native/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({ loginId: appleLoginId, code })
+    })
+    finishAppleLogin(data)
+  } catch (error) {
+    showAppleLoginError(error.message)
+  } finally {
+    setButtonBusy('apple-verify', false)
+  }
+}
+
+async function cancelAppleNativeLogin() {
+  try {
+    await request('/apple/native/login/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ loginId: appleLoginId })
+    })
+  } catch {
+    // 取消只做本地清理；会话超时后助手端也会自动失效。
+  }
+  clearAppleLoginForm()
+  $('apple-native-panel').hidden = true
 }
 
 async function saveAppleToken() {
@@ -779,9 +894,20 @@ function closeNeteaseDetail() {
 }
 
 $('save').addEventListener('click', saveSettings)
-$('apple-login').addEventListener('click', openAppleCredential)
+$('apple-login').addEventListener('click', openAppleLogin)
+$('apple-login-next').addEventListener('click', startAppleNativeLogin)
+$('apple-verify').addEventListener('click', verifyAppleNativeLogin)
+$('apple-login-cancel').addEventListener('click', cancelAppleNativeLogin)
+$('apple-use-token').addEventListener('click', openAppleTokenPanel)
+$('apple-use-native').addEventListener('click', openAppleLogin)
 $('apple-save-token').addEventListener('click', saveAppleToken)
 $('apple-logout').addEventListener('click', () => logout('apple', '/apple/logout'))
+$('apple-password').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') startAppleNativeLogin()
+})
+$('apple-2fa-code').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') verifyAppleNativeLogin()
+})
 $('netease-login').addEventListener('click', startNeteaseLogin)
 $('qq-login').addEventListener('click', startQqLogin)
 $('netease-logout').addEventListener('click', () => logout('netease', '/netease/logout'))

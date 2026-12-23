@@ -69,6 +69,7 @@ public class AppleMusicClient {
     private static final Pattern NUMBER = Pattern.compile("\\d+");
     private final ObjectMapper objectMapper;
     private final FetchConfig config;
+    private final AppleNativeAuth nativeAuth;
     private final HttpClient httpClient;
     private final Object tokenLock = new Object();
 
@@ -78,8 +79,14 @@ public class AppleMusicClient {
     private volatile String ffmpegPath = "";
 
     public AppleMusicClient(ObjectMapper objectMapper, FetchConfig config) {
+        this(objectMapper, config, null);
+    }
+
+    public AppleMusicClient(ObjectMapper objectMapper, FetchConfig config,
+                            AppleNativeAuth nativeAuth) {
         this.objectMapper = objectMapper;
         this.config = config;
+        this.nativeAuth = nativeAuth;
         this.httpClient = HttpTransport.createWithoutRedirects(
                 Duration.ofSeconds(Math.max(10, config.getNeteaseHttpTimeoutSeconds())));
     }
@@ -958,6 +965,16 @@ public class AppleMusicClient {
     }
 
     private String userToken() {
+        if (nativeAuth != null) {
+            String nativeToken = nativeAuth.tryCurrentMediaUserToken(false);
+            if (nativeToken != null && !nativeToken.isBlank()) {
+                return nativeToken;
+            }
+        }
+        return configuredUserToken();
+    }
+
+    private String configuredUserToken() {
         String raw = config.getAppleMusicMediaUserToken();
         if (raw == null || raw.isBlank()) {
             return "";
