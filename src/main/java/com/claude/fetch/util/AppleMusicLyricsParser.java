@@ -68,93 +68,57 @@ public final class AppleMusicLyricsParser {
             long lineEnd = parseTime(attribute(attrs, "end"));
             String key = attribute(attrs, "itunes:key");
             String rawTranslation = key == null ? null : translations.get(key);
-            ParsedParagraph original = parseParagraph(content, lineStart, lineEnd, null);
-            RichLyrics.Line mergedOriginal = original.main() == null
-                    ? null : mergeBackgrounds(original.main(), original.backgrounds());
-            RichLyrics.Line selected = null;
-            RichLyrics.Line translatedLine = null;
-            String translatedText = "";
+            ParsedParagraph original = parseParagraph(content, lineStart, lineEnd);
+            if (original.main() == null) {
+                continue;
+            }
 
-            if (preferSimplifiedChinese && rawTranslation != null
-                    && !rawTranslation.isBlank()) {
+            ParsedParagraph chosen = original;
+            String translatedText = null;
+            if (rawTranslation != null && !rawTranslation.isBlank()) {
                 ParsedParagraph translated =
-                        parseParagraph(rawTranslation, lineStart, lineEnd, null);
+                        parseParagraph(rawTranslation, lineStart, lineEnd);
                 if (translated.main() != null) {
-                    translatedLine =
-                            mergeBackgrounds(translated.main(), translated.backgrounds());
-                    translatedText = normalizeCjkSpacing(translatedLine.text());
-                }
-            }
-
-            if (mergedOriginal != null) {
-                String originalText = normalizeCjkSpacing(mergedOriginal.text());
-                if (preferSimplifiedChinese && translatedLine != null
-                        && CJK_CHAR.matcher(translatedText).find()) {
-                    if (isChineseOnly(originalText)) {
-                        selected = new RichLyrics.Line(
-                                translatedLine.startMs(),
-                                translatedLine.endMs(),
-                                translatedText,
-                                null,
-                                translatedLine.romanization(),
-                                false,
-                                translatedLine.words());
-                    } else {
-                        selected = withTranslation(mergedOriginal, translatedText);
+                    String candidate = normalizeCjkSpacing(translated.main().text());
+                    if (CJK_CHAR.matcher(candidate).find()) {
+                        translatedText = candidate;
+                        if (preferSimplifiedChinese
+                                && isChineseOnly(normalizeCjkSpacing(original.main().text()))) {
+                            chosen = translated;
+                        }
                     }
-                } else {
-                    selected = withTranslation(
-                            mergedOriginal,
-                            rawTranslation == null ? null : plainTranslation(rawTranslation));
                 }
             }
 
-            if (selected != null) {
-                lines.add(selected);
+            RichLyrics.Line mainLine = chosen.main();
+            if (chosen != original) {
+                String normalizedText = normalizeCjkSpacing(mainLine.text());
+                List<RichLyrics.Word> words =
+                        normalizeCjkWords(mainLine.words(), normalizedText);
+                mainLine = new RichLyrics.Line(
+                        mainLine.startMs(),
+                        mainLine.endMs(),
+                        normalizedText,
+                        null,
+                        mainLine.romanization(),
+                        false,
+                        words);
+            } else {
+                String translation = translatedText;
+                if (translation == null && rawTranslation != null
+                        && !rawTranslation.isBlank()) {
+                    translation = plainTranslation(rawTranslation);
+                }
+                mainLine = withTranslation(mainLine, translation);
             }
+
+            lines.add(mainLine);
+            lines.addAll(chosen.backgrounds());
         }
         if (lines.isEmpty()) {
             return empty();
         }
         return RichLyrics.document(normalizeTimeline(lines));
-    }
-
-    private static RichLyrics.Line mergeBackgrounds(
-            RichLyrics.Line main, List<RichLyrics.Line> backgrounds) {
-        if (main == null || backgrounds == null || backgrounds.isEmpty()) {
-            return main;
-        }
-        StringBuilder text = new StringBuilder(main.text());
-        String normalizedMain = normalizeText(main.text()).toLowerCase(Locale.ROOT);
-        boolean changed = false;
-        for (RichLyrics.Line background : backgrounds) {
-            String backgroundText = normalizeCjkSpacing(background.text());
-            if (backgroundText.isBlank()) {
-                continue;
-            }
-            String normalizedBackground = backgroundText.toLowerCase(Locale.ROOT);
-            if (!normalizedBackground.isBlank()
-                    && normalizedMain.contains(normalizedBackground)) {
-                continue;
-            }
-            if (!text.isEmpty()) {
-                text.append(' ');
-            }
-            text.append(backgroundText);
-            normalizedMain = normalizeText(text.toString()).toLowerCase(Locale.ROOT);
-            changed = true;
-        }
-        if (!changed) {
-            return main;
-        }
-        return new RichLyrics.Line(
-                main.startMs(),
-                main.endMs(),
-                text.toString(),
-                main.translation(),
-                main.romanization(),
-                false,
-                List.of());
     }
 
     private static List<RichLyrics.Line> normalizeTimeline(List<RichLyrics.Line> lines) {
@@ -166,10 +130,12 @@ public final class AppleMusicLyricsParser {
         for (int i = 0; i < sorted.size(); i++) {
             RichLyrics.Line line = sorted.get(i);
             long start = Math.max(0, line.startMs());
-            long nextStart = i + 1 < sorted.size() ? sorted.get(i + 1).startMs() : -1;
             long end = line.endMs();
-            if (nextStart > start && (end <= start || end > nextStart)) {
-                end = nextStart;
+            if (!line.background()) {
+                long nextMainStart = nextMainStart(sorted, i);
+                if (nextMainStart > start && (end <= start || end > nextMainStart)) {
+                    end = nextMainStart;
+                }
             }
             if (end <= start) {
                 end = start + 4_000;
@@ -184,6 +150,15 @@ public final class AppleMusicLyricsParser {
                     line.words()));
         }
         return normalized;
+    }
+
+    private static long nextMainStart(List<RichLyrics.Line> lines, int index) {
+        for (int i = index + 1; i < lines.size(); i++) {
+            if (!lines.get(i).background()) {
+                return lines.get(i).startMs();
+            }
+        }
+        return -1;
     }
 
     private static RichLyrics.Line withTranslation(
@@ -203,7 +178,7 @@ public final class AppleMusicLyricsParser {
     }
 
     private static ParsedParagraph parseParagraph(
-            String content, long lineStart, long lineEnd, String translation) {
+            String content, long lineStart, long lineEnd) {
         StringBuilder mainText = new StringBuilder();
         StringBuilder pendingBeforeFirstWord = new StringBuilder();
         List<WordBuilder> words = new ArrayList<>();
@@ -326,6 +301,10 @@ public final class AppleMusicLyricsParser {
                 : (!richWords.isEmpty() ? richWords.getFirst().startMs() : 0);
         long end = lineEnd > start ? lineEnd
                 : (!richWords.isEmpty() ? richWords.getLast().endMs() : 0);
+        if (!backgrounds.isEmpty() && !richWords.isEmpty()
+                && richWords.getLast().endMs() > start) {
+            end = richWords.getLast().endMs();
+        }
 
         RichLyrics.Line main = null;
         if (!lineText.isBlank()) {
@@ -333,7 +312,7 @@ public final class AppleMusicLyricsParser {
                     start,
                     end,
                     lineText,
-                    blankToNull(translation),
+                    null,
                     null,
                     false,
                     richWords);
@@ -341,13 +320,15 @@ public final class AppleMusicLyricsParser {
 
         List<RichLyrics.Line> backgroundLines = new ArrayList<>();
         for (BackgroundBuilder background : backgrounds) {
-            String text = normalizeText(background.text.toString());
+            String text = normalizeCjkSpacing(background.text.toString());
             if (text.isBlank()) {
                 continue;
             }
-            long backgroundStart = background.start >= 0 ? background.start : start;
+            long backgroundStart = Math.max(
+                    start, background.start >= 0 ? background.start : start);
             long backgroundEnd = background.end > backgroundStart
-                    ? background.end : (end > backgroundStart ? end : backgroundStart + 1);
+                    ? background.end
+                    : (lineEnd > backgroundStart ? lineEnd : backgroundStart + 1);
             backgroundLines.add(new RichLyrics.Line(
                     backgroundStart,
                     backgroundEnd,
@@ -586,8 +567,78 @@ public final class AppleMusicLyricsParser {
         return hasHan;
     }
 
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+    private static List<RichLyrics.Word> normalizeCjkWords(
+            List<RichLyrics.Word> words, String targetText) {
+        if (words == null || words.isEmpty()) {
+            return List.of();
+        }
+        List<RichLyrics.Word> cleaned = new ArrayList<>(words.size());
+        for (RichLyrics.Word word : words) {
+            String text = WHITESPACE.matcher(word.text()).replaceAll(" ");
+            text = CJK_SPACE.matcher(text).replaceAll("");
+            if (!text.isEmpty()) {
+                cleaned.add(new RichLyrics.Word(
+                        word.startMs(), word.endMs(), text));
+            }
+        }
+        for (int i = 0; i < cleaned.size(); i++) {
+            RichLyrics.Word word = cleaned.get(i);
+            String text = word.text();
+            String previous = i > 0 ? cleaned.get(i - 1).text() : null;
+            String next = i + 1 < cleaned.size() ? cleaned.get(i + 1).text() : null;
+            if (text.isBlank() && previous != null && next != null
+                    && endsWithCjk(previous) && startsWithCjk(next)) {
+                text = "";
+            } else {
+                if (previous != null && endsWithCjk(previous) && startsWithCjk(text)) {
+                    text = text.stripLeading();
+                }
+                if (next != null && endsWithCjk(text) && startsWithCjk(next)) {
+                    text = text.stripTrailing();
+                }
+            }
+            cleaned.set(i, new RichLyrics.Word(
+                    word.startMs(), word.endMs(), text));
+        }
+        cleaned.removeIf(word -> word.text().isEmpty());
+        String joined = cleaned.stream().map(RichLyrics.Word::text)
+                .reduce("", String::concat).trim();
+        if (targetText == null || joined.equals(targetText)) {
+            return List.copyOf(cleaned);
+        }
+        return List.of();
+    }
+
+    private static boolean startsWithCjk(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) {
+                return isCjkChar(c);
+            }
+        }
+        return false;
+    }
+
+    private static boolean endsWithCjk(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = value.length() - 1; i >= 0; i--) {
+            char c = value.charAt(i);
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) {
+                return isCjkChar(c);
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCjkChar(char c) {
+        return (c >= '\u3400' && c <= '\u9FFF')
+                || (c >= '\uF900' && c <= '\uFAFF')
+                || (c >= '\u3040' && c <= '\u30FF');
     }
 
     private static RichLyrics.Document empty() {
