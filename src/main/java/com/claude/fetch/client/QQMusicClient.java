@@ -84,12 +84,9 @@ public class QQMusicClient {
 
     /**
      * 外站补全共用「优先音质」设置，这里按网易云 level 命名给出 QQ 音乐音质顺位（高 → 低），
-     * 仅保留平台可入库的 flac / mp3 档；无匹配档位时从最高档逐级降级。
+     * 从 Hi-Res（Q000）开始向下降级，仅保留平台可入库的 flac / mp3 档。
      */
     private static final List<QqQualityTemplate> QUALITY_TEMPLATES = List.of(
-            new QqQualityTemplate("RS01", ".flac", "hires"),
-            new QqQualityTemplate("AI00", ".flac", "hires"),
-            new QqQualityTemplate("Q001", ".flac", "hires"),
             new QqQualityTemplate("Q000", ".flac", "hires"),
             new QqQualityTemplate("F000", ".flac", "lossless"),
             new QqQualityTemplate("M800", ".mp3", "exhigh"),
@@ -1391,6 +1388,10 @@ public class QQMusicClient {
             }
         }
         return index >= 0 ? QUALITY_TEMPLATES.subList(index, QUALITY_TEMPLATES.size()) : QUALITY_TEMPLATES;
+    }
+
+    static List<String> qualityFallbackPrefixes(String preferredLevel) {
+        return qualityCandidates(preferredLevel).stream().map(QqQualityTemplate::prefix).toList();
     }
 
     /** 把共用的「优先音质」取值（网易云 level 命名）归并到 QQ 档位名，无匹配时返回原值。 */

@@ -14,7 +14,7 @@ NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Appl
 - 支持 Apple Music、网易云音乐与 QQ 音乐下载源；Apple Music 优先级最高。
 - 支持 Apple ID + 双重认证（2FA）后台原生登录，自动保存和刷新 `media-user-token`，无需手动复制 Cookie。
 - Apple Music 账号卡片展示订阅状态、订阅到期时间、账号地区、账号标识与社交资料。
-- Apple Music 原生登录后优先获取 Hi-Res 无损 / 无损 ALAC，不可用时回退网页播放 256 kbps AAC（Widevine + FFmpeg 解密）。
+- Apple Music 原生登录后优先获取杜比全景声（Dolby Atmos / E-AC-3），不可用时依次降级 Hi-Res 无损 / 无损 ALAC，再无可用档位时回退网页播放 256 kbps AAC（Widevine + FFmpeg 解密）。
 - Apple Music 歌词优先使用简体中文：中文歌曲主歌词为简中且译文留空，非中文歌曲主歌词保留原文、译文行显示简中；保留 TTML 逐字时间与独立背景和声行。
 - Apple Music 缺歌词时依次回退网易云、QQ 歌词；Apple Music 不可用时整首回退网易云 → QQ。
 - 支持扫码登录与登录凭据保存。
@@ -22,6 +22,7 @@ NekoMusic 第三方下载插件。站内曲库没有匹配结果时，按 **Appl
 - 支持网易云账号、歌单、专辑、歌手、评论、榜单、推荐和云盘等接口能力，便于后续扩展。
 - 提供独立「网易云」后台页，可搜索歌曲、专辑、歌单和歌手，查看推荐、榜单、歌词与评论。
 - 支持优先音质、HTTP 超时和并发数配置。
+- 网易云音乐与 QQ 音乐均从 Hi-Res 开始向下逐级降级，不再尝试母带 / 臻品等更高档位。
 - 下载前检查运行环境剩余存储空间。
 - 下载前按歌名、歌手、专辑执行内容过滤。
 - 支持普通 LRC、富歌词和字级歌词。
@@ -94,8 +95,9 @@ mvn -B test
 
 ## Apple Music 说明
 
-Apple Music 原生会话会优先通过 `amcore-hiro-go` 获取 **Hi-Res 无损（最高 24-bit/192kHz）→ 无损 ALAC**；
-没有可用无损档位时，回退 Apple Music 网页播放的 256 kbps AAC（`webPlayback` → `28:ctrp256` HLS
+Apple Music 原生会话会优先通过 `amcore-hiro-go` 获取 **杜比全景声（Dolby Atmos / E-AC-3）**，
+不可用时依次降级 **Hi-Res 无损（最高 24-bit/192kHz）→ 无损 ALAC**；
+没有可用原生档位时，回退 Apple Music 网页播放的 256 kbps AAC（`webPlayback` → `28:ctrp256` HLS
 → Widevine 许可证），再由本机 `FFmpeg` 解密为普通 M4A 入库。需要：
 
 - 有效的 Apple Music 订阅；

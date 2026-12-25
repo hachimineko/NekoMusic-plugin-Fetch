@@ -213,7 +213,7 @@ func (h *helper) handle(req request) (any, *rpcError, bool) {
 			return nil, &rpcError{Code: "bad_request", Message: "缺少歌曲 ID 或输出路径"}, false
 		}
 		if len(p.Qualities) == 0 {
-			p.Qualities = []string{"hires", "lossless"}
+			p.Qualities = []string{"atmos", "hires", "lossless"}
 		}
 		return h.downloadTrack(adamID, output, p.Qualities)
 	case "logout":
@@ -271,16 +271,21 @@ func (h *helper) downloadTrack(adamID, output string, qualities []string) (any, 
 		})
 		cancel()
 		if downloadErr != nil {
+			log.Printf("quality %s unavailable for %s: %v", quality, adamID, downloadErr)
 			lastErr = downloadErr
 			continue
 		}
 		selection := result.Selection
+		actualQuality := selection.ActualQuality
+		if actualQuality == "ec3" {
+			actualQuality = "atmos"
+		}
 		return map[string]any{
 			"path":             result.Path,
 			"bytes":            result.Bytes,
 			"title":            result.Title,
 			"requestedQuality": selection.RequestedQuality,
-			"actualQuality":    selection.ActualQuality,
+			"actualQuality":    actualQuality,
 			"codec":            selection.Codec,
 			"sampleRate":       selection.SampleRate,
 			"bitDepth":         selection.BitDepth,
@@ -289,7 +294,7 @@ func (h *helper) downloadTrack(adamID, output string, qualities []string) (any, 
 			"region":           strings.ToLower(strings.TrimSpace(info.Region)),
 		}, nil, false
 	}
-	message := "Apple Music 无损音质不可用"
+	message := "Apple Music 可用音质不可用"
 	if lastErr != nil {
 		message = lastErr.Error()
 	}

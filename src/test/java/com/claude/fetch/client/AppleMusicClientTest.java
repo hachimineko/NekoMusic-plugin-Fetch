@@ -3,6 +3,7 @@ package com.claude.fetch.client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AppleMusicClientTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
+
+    @Test
+    void prefersDolbyAtmosBeforeLosslessTiers() {
+        assertEquals(List.of("atmos", "hires", "lossless"), AppleMusicClient.NATIVE_QUALITY_CHAIN);
+    }
 
     @Test
     void parsesHlsAttributesWithQuotedCommasAndUrls() {

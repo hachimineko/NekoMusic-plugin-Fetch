@@ -1192,10 +1192,22 @@ public class NeteaseCloudMusicClient {
         } catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
 
-    private static List<String> qualityFallbackChain(String preferred) {
-        String p = preferred == null ? "" : preferred.trim().toLowerCase(Locale.ROOT); List<String> result = new ArrayList<>(); if (!p.isEmpty()) result.add(p);
-        for (String level : List.of("jymaster", "hires", "jyeffect", "sky", "lossless", "exhigh", "higher", "standard")) if (!result.contains(level)) result.add(level);
-        return result;
+    /** 网易云允许选择的最高档位为 hires，随后逐级向下降级。 */
+    private static final List<String> QUALITY_FALLBACK_LEVELS =
+            List.of("hires", "lossless", "exhigh", "higher", "standard");
+
+    static List<String> qualityFallbackChain(String preferred) {
+        String level = preferred == null ? "" : preferred.trim().toLowerCase(Locale.ROOT);
+        String target = switch (level) {
+            case "jymaster", "jyeffect", "sky" -> "hires";
+            case "sq" -> "lossless";
+            case "hq" -> "higher";
+            default -> level;
+        };
+        int index = QUALITY_FALLBACK_LEVELS.indexOf(target);
+        return index >= 0
+                ? List.copyOf(QUALITY_FALLBACK_LEVELS.subList(index, QUALITY_FALLBACK_LEVELS.size()))
+                : QUALITY_FALLBACK_LEVELS;
     }
 
     private static String joinArtists(JsonNode artists) {

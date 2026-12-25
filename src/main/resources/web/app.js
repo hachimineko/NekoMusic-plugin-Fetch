@@ -64,7 +64,10 @@ function applySettings(data) {
   $('apple-enabled').checked = values['apple_music_search_fill.enabled'] === 'true'
   $('apple-storefront').value = values['apple_music_search_fill.storefront'] || 'auto'
   $('netease-enabled').checked = values['netease_search_fill.enabled'] === 'true'
-  $('netease-quality').value = values['netease_search_fill.quality'] || 'hires'
+  const neteaseQuality = values['netease_search_fill.quality'] || 'hires'
+  $('netease-quality').value = ['hires', 'lossless', 'exhigh', 'standard'].includes(neteaseQuality)
+    ? neteaseQuality
+    : 'hires'
   $('netease-timeout').value = values['netease_search_fill.http_timeout_seconds'] || '45'
   $('netease-parallel').value = values['netease_search_fill.max_parallel_fills'] || '10'
   $('qq-enabled').checked = values['qq_search_fill.enabled'] === 'true'

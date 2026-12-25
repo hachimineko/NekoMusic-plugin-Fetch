@@ -251,8 +251,13 @@ public class AppleMusicClient {
         }
     }
 
+    /** Apple 原生下载档位顺位：优先杜比全景声，其次 Hi-Res 无损、无损 ALAC。 */
+    static final List<String> NATIVE_QUALITY_CHAIN =
+            List.of("atmos", "hires", "lossless");
+
     /**
-     * 从 Apple Music 网页播放接口取得加密 AAC，换取 Widevine 内容密钥并解密为 M4A。
+     * 优先通过原生会话下载杜比全景声（不可用时依次降级 Hi-Res 无损、无损 ALAC），
+     * 全部不可用时回退 Apple Music 网页播放的加密 AAC 256。
      */
     public DownloadedAudio downloadAudio(long songId, Path workDir,
                                          DownloadProgressListener listener) throws IOException {
@@ -262,8 +267,8 @@ public class AppleMusicClient {
                 AppleNativeAuth.DownloadedTrack track = nativeAuth.downloadTrack(
                         Long.toString(songId),
                         nativeAudio,
-                        List.of("hires", "lossless"));
-                logger.info("Apple Music 无损下载完成 songId={} requested={} actual={} codec={} "
+                        NATIVE_QUALITY_CHAIN);
+                logger.info("Apple Music 原生下载完成 songId={} requested={} actual={} codec={} "
                                 + "sampleRate={} bitDepth={} bitRate={}",
                         songId,
                         track.requestedQuality(),
@@ -274,7 +279,7 @@ public class AppleMusicClient {
                         track.bitRate());
                 return new DownloadedAudio(nativeAudio, 0);
             } catch (IOException e) {
-                logger.info("Apple Music 无损下载失败，回退 AAC 256 songId={}: {}",
+                logger.info("Apple Music 原生下载失败，回退 AAC 256 songId={}: {}",
                         songId, e.getMessage());
                 try {
                     Files.deleteIfExists(nativeAudio);
